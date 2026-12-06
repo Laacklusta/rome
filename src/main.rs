@@ -31,6 +31,9 @@ enum Cmd {
         verbose: bool,
     },
 
+    /// Enumerate USB descriptors and test whether Windows can open the SP-1 (read-only)
+    Usb,
+
     /// Show device info (disk header + song list)
     Info {
         #[arg(short, long)]
@@ -536,12 +539,112 @@ fn cmd_extcsd(port: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+// ── USB diagnostics (read-only) ───────────────────────────────────────────────
+
+fn cmd_usb() -> Result<()> {
+    use rusb::{Direction, TransferType, UsbContext};
+
+    const VID: u16 = 0x2FE3;
+    const PID: u16 = 0x0101;
+
+    let context = rusb::Context::new().context("could not initialize libusb")?;
+    let devices = context.devices().context("could not enumerate USB devices")?;
+    let mut found = false;
+
+    println!("Looking for SP-1 USB device {:04X}:{:04X}...", VID, PID);
+    println!("Enumerated {} USB device(s).", devices.len());
+
+    for device in devices.iter() {
+        let desc = match device.device_descriptor() {
+            Ok(desc) => desc,
+            Err(err) => {
+                eprintln!("Could not read a USB device descriptor: {err}");
+                continue;
+            }
+        };
+
+        if desc.vendor_id() != VID || desc.product_id() != PID {
+            continue;
+        }
+
+        found = true;
+        println!();
+        println!("SP-1 found:");
+        println!("  VID:PID       {:04X}:{:04X}", desc.vendor_id(), desc.product_id());
+        println!("  Bus/address   {}/{}", device.bus_number(), device.address());
+        println!("  USB version   {}.{}",
+            desc.usb_version().major(), desc.usb_version().minor());
+        println!("  Device        {:04X}:{:04X}",
+            desc.device_version().major(), desc.device_version().minor());
+        println!("  Configurations {}", desc.num_configurations());
+
+        match device.active_config_descriptor() {
+            Ok(config) => {
+                println!("  Active configuration: {}", config.number());
+                for interface in config.interfaces() {
+                    for setting in interface.descriptors() {
+                        println!(
+                            "  Interface {} alt {}: class=0x{:02X}, subclass=0x{:02X}, protocol=0x{:02X}",
+                            setting.interface_number(),
+                            setting.setting_number(),
+                            setting.class_code(),
+                            setting.sub_class_code(),
+                            setting.protocol_code()
+                        );
+                        for endpoint in setting.endpoint_descriptors() {
+                            let direction = match endpoint.direction() {
+                                Direction::In => "IN",
+                                Direction::Out => "OUT",
+                            };
+                            let transfer = match endpoint.transfer_type() {
+                                TransferType::Control => "control",
+                                TransferType::Isochronous => "isochronous",
+                                TransferType::Bulk => "bulk",
+                                TransferType::Interrupt => "interrupt",
+                            };
+                            println!(
+                                "    endpoint 0x{:02X}: {} {}, max_packet_size={}",
+                                endpoint.address(), direction, transfer, endpoint.max_packet_size()
+                            );
+                        }
+                    }
+                }
+            }
+            Err(err) => println!("  Could not read active configuration: {err}"),
+        }
+
+        // Opening the device is a read-only access check. We deliberately do not
+        // claim an interface, detach a driver, send control transfers, or query firmware.
+        match device.open() {
+            Ok(handle) => {
+                println!("  libusb open: SUCCESS");
+                drop(handle);
+            }
+            Err(err) => {
+                println!("  libusb open: FAILED ({err:?}: {err})");
+                println!("  No interface was claimed and no device data was sent.");
+            }
+        }
+    }
+
+    if !found {
+        println!("SP-1 was not visible to libusb.");
+        println!("Check that it is connected and appears in Windows Device Manager.");
+    }
+
+    println!();
+    println!("This diagnostic does not claim interfaces, detach drivers, send USB commands,");
+    println!("read or write device storage, or change firmware.");
+    Ok(())
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.cmd {
+        Cmd::Usb => cmd_usb(),
         Cmd::Flash { port, firmware, list, verbose } => {
             flash::run(port.as_deref(), firmware.as_deref(), list, verbose)
         }
