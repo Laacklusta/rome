@@ -1,0 +1,34 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Rome for Windows
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release executable
+        run: cargo build --release --locked
+        # If Cargo.lock is not committed yet, remove --locked from this command.
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: rome-windows-x86_64
+          path: target/release/rome.exe
+          if-no-files-found: error
+          retention-days: 14
