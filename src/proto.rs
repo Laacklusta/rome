@@ -89,11 +89,16 @@ impl DeviceConn {
 
     #[cfg(windows)]
     fn open_serial(port_name: &str) -> Result<Self> {
-        let port = serialport::new(port_name, 115_200)
+        let mut port = serialport::new(port_name, 115_200)
             .timeout(Duration::from_secs(10))
             .open()
             .with_context(|| format!("open SP-1 serial port {port_name}"))?;
-        eprintln!("rome: connected to SP-1 on {port_name} (CDC serial)");
+
+        // Marisko uses CDC DTR as its host-connected signal. Explicitly assert
+        // it before sending commands so the firmware sees an active host.
+        port.write_data_terminal_ready(true)
+            .context("assert CDC DTR")?;
+        eprintln!("rome: connected to SP-1 on {port_name} (CDC serial, DTR asserted)");
         Ok(Self {
             transport: Transport::Serial(port),
             timeout: Duration::from_secs(10),
