@@ -14,12 +14,6 @@ pub const CMD_SONG_COMMIT: u8     = 0x06;
 pub const CMD_SONG_REMOVE: u8     = 0x07;
 pub const CMD_CATALOG_READ: u8    = 0x08;
 pub const CMD_SONG_MULTIBLOCK: u8 = 0x09;
-pub const CMD_EXTCSD_DUMP: u8     = 0x0A;
-pub const CMD_CODEC_DIAG: u8      = 0x0B;
-pub const CMD_READ_BLOCK: u8      = 0x0C;
-pub const CMD_WRITE_PROBE: u8     = 0x0D;
-pub const CMD_WRITE_STRESS: u8    = 0x0E;
-pub const CMD_AUDIO_DIAG: u8      = 0x0F;
 
 const STATUS_OK: u8  = 0x00;
 const STATUS_ERR: u8 = 0xFF;
@@ -98,7 +92,6 @@ impl DeviceConn {
         // it before sending commands so the firmware sees an active host.
         port.write_data_terminal_ready(true)
             .context("assert CDC DTR")?;
-        eprintln!("rome: connected to SP-1 on {port_name} (CDC serial, DTR asserted)");
         Ok(Self {
             transport: Transport::Serial(port),
             timeout: Duration::from_secs(10),
@@ -147,8 +140,6 @@ impl DeviceConn {
                  2fe3:0101 or run with sudo)")?;
             handle.set_auto_detach_kernel_driver(true).ok();
             handle.claim_interface(iface).context("claim CDC-data interface")?;
-            eprintln!("rome: found SP-1 (USB {:04x}:{:04x}, bulk in 0x{:02x}/out 0x{:02x})",
-                      DEVICE_VID, DEVICE_PID, ep_in, ep_out);
             return Ok(Self {
                 transport: Transport::Usb { handle, ep_in, ep_out },
                 timeout: Duration::from_secs(10),
@@ -260,65 +251,6 @@ impl DeviceConn {
     pub fn disk_format(&mut self) -> Result<()> {
         self.cmd(CMD_DISK_FORMAT, &[])?;
         Ok(())
-    }
-
-    pub fn extcsd_dump(&mut self) -> Result<[u8; 512]> {
-        let data = self.cmd(CMD_EXTCSD_DUMP, &[])?;
-        if data.len() < 512 {
-            bail!("extcsd_dump: short response ({} bytes)", data.len());
-        }
-        let mut buf = [0u8; 512];
-        buf.copy_from_slice(&data[..512]);
-        Ok(buf)
-    }
-
-    pub fn read_block(&mut self, addr: u32) -> Result<[u8; 512]> {
-        let data = self.cmd(CMD_READ_BLOCK, &addr.to_le_bytes())?;
-        if data.len() < 512 {
-            bail!("read_block: short response ({} bytes)", data.len());
-        }
-        let mut buf = [0u8; 512];
-        buf.copy_from_slice(&data[..512]);
-        Ok(buf)
-    }
-
-    pub fn write_probe(&mut self, addr: u32) -> Result<u8> {
-        let data = self.cmd(CMD_WRITE_PROBE, &addr.to_le_bytes())?;
-        if data.is_empty() { bail!("write_probe: empty response"); }
-        Ok(data[0])
-    }
-
-    pub fn write_stress(&mut self, count: u32) -> Result<u32> {
-        self.set_timeout(Duration::from_secs(300));
-        let r = self.cmd(CMD_WRITE_STRESS, &count.to_le_bytes());
-        self.set_timeout(Duration::from_secs(10));
-        let data = r?;
-        if data.len() < 4 { bail!("write_stress: short response"); }
-        Ok(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
-    }
-
-    /// Feed-thread health: [recoveries, write_fails, max_read_us, last_read_us,
-    /// cur_block, blocks_fed, crc_errors].
-    pub fn audio_diag(&mut self) -> Result<[u32; 8]> {
-        let data = self.cmd(CMD_AUDIO_DIAG, &[])?;
-        if data.len() < 32 {
-            bail!("audio_diag: short response ({} bytes)", data.len());
-        }
-        let mut out = [0u32; 8];
-        for (i, v) in out.iter_mut().enumerate() {
-            *v = u32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        Ok(out)
-    }
-
-    pub fn codec_diag(&mut self) -> Result<[u8; 32]> {
-        let data = self.cmd(CMD_CODEC_DIAG, &[])?;
-        if data.len() < 32 {
-            bail!("codec_diag: short response ({} bytes)", data.len());
-        }
-        let mut buf = [0u8; 32];
-        buf.copy_from_slice(&data[..32]);
-        Ok(buf)
     }
 
     /// Begin uploading a song. `audio_blocks` = audio block count (recorded in
