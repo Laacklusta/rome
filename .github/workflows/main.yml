@@ -3,12 +3,16 @@ name: Build Rome for Windows
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,10 +21,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Rome
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: Rome-Windows
           path: target/release/rome.exe
+          if-no-files-found: error
+          retention-days: 14
