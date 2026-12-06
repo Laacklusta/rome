@@ -1,6 +1,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serialport::SerialPortType;
 use std::collections::VecDeque;
+use std::io::{Read, Write};
 use std::time::Duration;
 use rusb::{Direction, TransferType, UsbContext};
 
@@ -55,21 +56,60 @@ pub fn list_ports() -> Result<()> {
     Ok(())
 }
 
+enum Transport {
+    Usb {
+        handle: rusb::DeviceHandle<rusb::Context>,
+        ep_in: u8,
+        ep_out: u8,
+    },
+    Serial(Box<dyn serialport::SerialPort>),
+}
+
 pub struct DeviceConn {
-    handle: rusb::DeviceHandle<rusb::Context>,
-    ep_in: u8,
-    ep_out: u8,
+    transport: Transport,
     timeout: Duration,
     rbuf: VecDeque<u8>,
 }
 
 impl DeviceConn {
-    /// Port name is ignored — we bind directly to the USB device by VID/PID and
-    /// drive its CDC-ACM bulk endpoints raw (bypasses the kernel cdc-acm tty,
-    /// which caps throughput at ~180 KB/s).
-    pub fn open(_port_name: &str) -> Result<Self> { Self::open_auto() }
+    /// On Windows, use the built-in CDC serial driver rather than trying to
+    /// open the composite USB device through libusb. On other platforms retain
+    /// the raw bulk-transfer backend.
+    pub fn open(port_name: &str) -> Result<Self> {
+        #[cfg(windows)]
+        {
+            return Self::open_serial(port_name);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = port_name;
+            Self::open_auto()
+        }
+    }
+
+    #[cfg(windows)]
+    fn open_serial(port_name: &str) -> Result<Self> {
+        let port = serialport::new(port_name, 115_200)
+            .timeout(Duration::from_secs(10))
+            .open()
+            .with_context(|| format!("open SP-1 serial port {port_name}"))?;
+        eprintln!("rome: connected to SP-1 on {port_name} (CDC serial)");
+        Ok(Self {
+            transport: Transport::Serial(port),
+            timeout: Duration::from_secs(10),
+            rbuf: VecDeque::new(),
+        })
+    }
 
     pub fn open_auto() -> Result<Self> {
+        #[cfg(windows)]
+        {
+            let port = find_device_port()
+                .ok_or_else(|| anyhow!("SP-1 serial port not found; specify --port COM7"))?;
+            return Self::open_serial(&port);
+        }
+        #[cfg(not(windows))]
+        {
         let ctx = rusb::Context::new().context("init libusb")?;
         for dev in ctx.devices().context("list usb devices")?.iter() {
             let desc = match dev.device_descriptor() { Ok(d) => d, Err(_) => continue };
@@ -105,21 +145,29 @@ impl DeviceConn {
             eprintln!("rome: found SP-1 (USB {:04x}:{:04x}, bulk in 0x{:02x}/out 0x{:02x})",
                       DEVICE_VID, DEVICE_PID, ep_in, ep_out);
             return Ok(Self {
-                handle, ep_in, ep_out,
+                transport: Transport::Usb { handle, ep_in, ep_out },
                 timeout: Duration::from_secs(10),
                 rbuf: VecDeque::new(),
             });
         }
         bail!("SP-1 not found (USB {DEVICE_VID:04x}:{DEVICE_PID:04x}). Is the firmware running?");
+        }
     }
 
     fn write_all(&mut self, data: &[u8]) -> Result<()> {
-        let mut off = 0;
-        while off < data.len() {
-            let n = self.handle.write_bulk(self.ep_out, &data[off..], self.timeout)
-                .context("bulk write")?;
-            if n == 0 { bail!("bulk write returned 0"); }
-            off += n;
+        match &mut self.transport {
+            Transport::Usb { handle, ep_out, .. } => {
+                let mut off = 0;
+                while off < data.len() {
+                    let n = handle.write_bulk(*ep_out, &data[off..], self.timeout)
+                        .context("bulk write")?;
+                    if n == 0 { bail!("bulk write returned 0"); }
+                    off += n;
+                }
+            }
+            Transport::Serial(port) => {
+                port.write_all(data).context("serial write")?;
+            }
         }
         Ok(())
     }
@@ -131,14 +179,27 @@ impl DeviceConn {
                 buf[i] = b; i += 1; continue;
             }
             let mut tmp = [0u8; 4096];
-            let n = self.handle.read_bulk(self.ep_in, &mut tmp, self.timeout)
-                .context("bulk read (timeout?)")?;
+            let n = match &mut self.transport {
+                Transport::Usb { handle, ep_in, .. } => {
+                    handle.read_bulk(*ep_in, &mut tmp, self.timeout)
+                        .context("bulk read (timeout?)")?
+                }
+                Transport::Serial(port) => {
+                    port.read(&mut tmp).context("serial read (timeout?)")?
+                }
+            };
+            if n == 0 { bail!("device read returned 0 bytes"); }
             self.rbuf.extend(&tmp[..n]);
         }
         Ok(())
     }
 
-    fn set_timeout(&mut self, t: Duration) { self.timeout = t; }
+    fn set_timeout(&mut self, t: Duration) {
+        self.timeout = t;
+        if let Transport::Serial(port) = &mut self.transport {
+            let _ = port.set_timeout(t);
+        }
+    }
 
     fn send(&mut self, cmd: u8, payload: &[u8]) -> Result<()> {
         let len = payload.len() as u32;
