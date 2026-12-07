@@ -7,7 +7,7 @@ flashes firmware over the bootloader and manages stems (songs) on the device's s
 ## features
 
 - **firmware flash** — write a `.bin` to the device via the sp-1 bootloader (uart)
-- **stem upload** — encode 4 stereo stems (any format, any rate) to 8-channel ima adpcm and upload at ~390 KB/s
+- **stem upload** — encode 4 stereo stems (any format, any rate) to 8-channel ima adpcm and upload at ~390 KB/s\n- **album upload** — upload an album folder containing one subfolder per track, each with `drums.wav`, `bass.wav`, `vocals.wav`, and `other.wav`
 - **disk management** — list / add / remove songs, format, read disk info
 - **diagnostics** — codec bring-up, ext_csd dump, block read/decode, write probe
 
@@ -19,6 +19,11 @@ rome flash -p /dev/ttyACM0 build/sp1_firmware.bin
 
 # add a song (4 stems → 8ch ADPCM)
 rome song add "my song" drums.flac vocals.flac bass.flac other.flac
+
+# upload album directory (track folders sorted alphabetically)
+rome album "Album Folder"
+# Album Folder/Track 01/{drums.wav,bass.wav,vocals.wav,other.wav}
+# Album Folder/Track 02/{drums.wav,bass.wav,vocals.wav,other.wav}
 
 # list / remove / format
 rome song list
