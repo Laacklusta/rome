@@ -370,6 +370,56 @@ fn cmd_song_add(
     Ok(())
 }
 
+fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
+    if !folder.is_dir() {
+        bail!("album path is not a directory: {}", folder.display());
+    }
+
+    let mut tracks: Vec<PathBuf> = std::fs::read_dir(folder)
+        .with_context(|| format!("cannot read album folder {}", folder.display()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+
+    tracks.sort_by(|a, b| {
+        a.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase())
+    });
+
+    if tracks.is_empty() {
+        bail!("album folder contains no track subfolders");
+    }
+
+    eprintln!("rome: uploading {} tracks from {}", tracks.len(), folder.display());
+    for (i, track_folder) in tracks.iter().enumerate() {
+        let name = track_folder.file_name()
+            .and_then(|n| n.to_str())
+            .context("track folder name is not valid UTF-8")?;
+        if name.len() > 23 {
+            bail!("track name '{}' is too long (max 23 UTF-8 bytes)", name);
+        }
+
+        let drums = track_folder.join("drums.wav");
+        let bass = track_folder.join("bass.wav");
+        let vocals = track_folder.join("vocals.wav");
+        let other = track_folder.join("other.wav");
+        for stem in [&drums, &bass, &vocals, &other] {
+            if !stem.is_file() {
+                bail!("track '{}' is missing required file {}", name, stem.display());
+            }
+        }
+
+        eprintln!("rome: track {}/{} — {}", i + 1, tracks.len(), name);
+        cmd_song_add(port, name, [&drums, &bass, &vocals, &other])?;
+    }
+
+    eprintln!("rome: album upload complete");
+    Ok(())
+}
+
 fn cmd_song_rm(port: Option<&str>, idx: u16) -> Result<()> {
     let mut dev = open_dev(port)?;
     dev.ping().context("ping failed")?;
