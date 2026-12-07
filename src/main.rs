@@ -45,6 +45,15 @@ enum Cmd {
         yes: bool,
     },
 
+    /// Upload an album folder containing one subfolder per track
+    Album {
+        /// Serial port (auto-detected if omitted)
+        #[arg(short, long)]
+        port: Option<String>,
+        /// Album directory; each child track folder must contain drums.wav, bass.wav, vocals.wav, other.wav
+        folder: PathBuf,
+    },
+
     /// Song management
     Song {
         #[command(subcommand)]
@@ -384,6 +393,7 @@ fn main() -> Result<()> {
         }
         Cmd::Info   { port }       => cmd_info(port.as_deref()),
         Cmd::Format { port, yes }  => cmd_format(port.as_deref(), yes),
+        Cmd::Album { port, folder } => cmd_album_upload(port.as_deref(), &folder),
         Cmd::Song   { cmd }        => match cmd {
             SongCmd::Add { port, name, stem1, stem2, stem3, stem4 } => {
                 cmd_song_add(port.as_deref(), &name, [&stem1, &stem2, &stem3, &stem4])
