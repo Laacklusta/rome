@@ -59,9 +59,6 @@ impl RomeApp {
         style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, BLACK);
         style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, BLACK);
         style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, INK);
-        style.visuals.widgets.disabled.bg_fill = egui::Color32::from_rgb(214, 210, 199);
-        style.visuals.widgets.disabled.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(92, 91, 85));
-        style.visuals.widgets.disabled.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(145, 141, 132));
         style.visuals.selection.bg_fill = RED;
         style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         style.visuals.extreme_bg_color = egui::Color32::WHITE;
@@ -254,8 +251,7 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
         ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
     }
     fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(156.0, 46.0), egui::Sense::hover());
-        let response = ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(156.0, 46.0), egui::Sense::click());
         let t = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.is_pointer_button_down_on(), 0.16);
         let top = egui::Color32::from_rgb(255, 250, 235).lerp_to_gamma(egui::Color32::from_rgb(224, 216, 197), t);
         let bottom = egui::Color32::from_rgb(226, 218, 199).lerp_to_gamma(egui::Color32::from_rgb(255, 248, 229), t);
@@ -408,7 +404,6 @@ impl eframe::App for RomeApp {
                         ui.heading("ADD SONG");
                         ui.horizontal_wrapped(|ui| {
                             for (label, mode) in [("AI SPLIT AUDIO",0),("IMPORT TRACK FOLDER",1),("IMPORT ALBUM",2)] {
-                                let selected = self.add_mode == mode;
                                 if Self::button(ui, label).clicked() { self.add_mode = mode; }
                             }
                         });
