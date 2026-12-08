@@ -25,6 +25,24 @@ pub struct RomeApp {
     library_path: String, device_songs: Vec<(u16, String)>,
 }
 impl RomeApp {
+    fn discover_engine() -> PathBuf {
+        let mut candidates = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("engine"));
+                candidates.push(dir.join("resources").join("engine"));
+                if let Some(parent) = dir.parent() { candidates.push(parent.join("engine")); }
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() { candidates.push(cwd.join("engine")); }
+        candidates.into_iter().find(|root| {
+            root.join("python").join("python.exe").is_file()
+                && root.join("python").join("Lib").join("site-packages").join("stem_engine").is_dir()
+                && root.join("models").join("hub").join("checkpoints").join("955717e8-8726e21a.th").is_file()
+        }).unwrap_or_else(|| std::env::current_exe().ok()
+            .and_then(|p| p.parent().map(|d| d.join("engine")))
+            .unwrap_or_else(|| PathBuf::from("engine")))
+    }
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals.dark_mode = false;
@@ -54,7 +72,7 @@ impl RomeApp {
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
             remove_index: "0".into(), split_input: String::new(), split_output: "Stem Library".into(),
-            engine_path: "engine".into(), library_path: "Stem Library".into(), device_songs: Vec::new(),
+            engine_path: Self::discover_engine().display().to_string(), library_path: "Stem Library".into(), device_songs: Vec::new(),
         }
     }
     fn stamp() -> String {
@@ -181,10 +199,10 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
                 for line in r.output.lines() { self.log(line.to_string()); }
                 self.last_output = r.output;
                 self.device_songs = Self::parse_device_songs(&self.last_output);
-                let refresh_after_remove = r.success && r.command == "Remove onboard song";
+                let refresh_after_device_change = r.success && (r.command == "Remove onboard song" || r.command == "Upload library song");
                 self.status = if r.success { "READY".into() } else { "ERROR".into() };
                 self.busy = false; self.receiver = None;
-                if refresh_after_remove { self.run(vec!["info".into()], "device library refresh"); }
+                if refresh_after_device_change { self.run(vec!["info".into()], "device library refresh"); }
             },
             Err(TryRecvError::Empty) => {},
             Err(TryRecvError::Disconnected) => {
@@ -352,8 +370,12 @@ impl eframe::App for RomeApp {
                         ui.label("The song is named after the original audio file and saved automatically in your Stem Library.");
                         Self::field(ui, "Library folder", &mut self.split_output);
                         if ui.button("Choose library folder").clicked() { Self::browse(&mut self.split_output, true); }
-                        Self::field(ui, "Engine folder", &mut self.engine_path);
-                        if ui.button("Choose engine folder").clicked() { Self::browse(&mut self.engine_path, true); }
+                        let engine_ok = PathBuf::from(&self.engine_path).join("python/python.exe").is_file();
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("ENGINE").strong().color(INK));
+                            ui.colored_label(if engine_ok { egui::Color32::from_rgb(42, 145, 86) } else { RED },
+                                if engine_ok { format!("Found: {}", self.engine_path) } else { "Not found beside the app. Keep the engine folder next to Rome.exe.".into() });
+                        });
                         ui.label("Splits locally into drums.wav, bass.wav, vocals.wav and other.wav.");
                         if Self::button(ui, "ADD SONG").clicked() { self.run_splitter(); }
                     }),
@@ -409,10 +431,27 @@ impl eframe::App for RomeApp {
                                                 ui.label(egui::RichText::new(stem).color(INK).size(12.0));
                                             });
                                         }
-                                        if ui.button("Open song folder").clicked() {
-                                            #[cfg(target_os = "windows")]
-                                            { let _ = Command::new("explorer").arg(&dir).spawn(); }
-                                        }
+                                        let required = ["drums.wav", "bass.wav", "vocals.wav", "other.wav"];
+                                        let complete = required.iter().all(|stem| dir.join(stem).is_file());
+                                        let already_on_player = self.device_songs.iter()
+                                            .any(|(_, onboard)| onboard.eq_ignore_ascii_case(&folder));
+                                        let valid_player_name = folder.as_bytes().len() <= 23;
+                                        ui.horizontal_wrapped(|ui| {
+                                            let label = if already_on_player { "ALREADY ON PLAYER" }
+                                                else if !valid_player_name { "NAME TOO LONG (23 BYTE LIMIT)" }
+                                                else if !complete { "MISSING STEMS" }
+                                                else { "PUSH TO SP-01" };
+                                            if ui.add_enabled(!already_on_player && valid_player_name && complete && !self.busy,
+                                                egui::Button::new(egui::RichText::new(label).strong().color(FACE))
+                                                    .fill(if already_on_player { GREY } else { INK })
+                                                    .min_size(egui::vec2(145.0, 32.0))).clicked() {
+                                                self.run(vec!["song".into(), "add-folder".into(), dir.display().to_string()], "Upload library song");
+                                            }
+                                            if ui.button("Open song folder").clicked() {
+                                                #[cfg(target_os = "windows")]
+                                                { let _ = Command::new("explorer").arg(&dir).spawn(); }
+                                            }
+                                        });
                                     });
                                 }
                             });
