@@ -46,7 +46,7 @@ impl RomeApp {
             flash_verbose: false, album: String::new(), song_folder: String::new(),
             song_name: String::new(), stems: std::array::from_fn(|_| String::new()),
             remove_index: "0".into(), split_input: String::new(), split_output: String::new(),
-            engine_path: "engine\\python\\Scripts\\stem-engine.exe".into(),
+            engine_path: "engine".into(),
             levels: [0.82, 0.82, 0.82, 0.82], switches: [false; 4],
         }
     }
@@ -86,6 +86,82 @@ impl RomeApp {
                 Err(e) => (format!("Could not run command: {e}"), false),
             };
             let _ = tx.send(TaskResult { command: label, output, success });
+        });
+    }
+    fn run_splitter(&mut self) {
+        if self.busy { return; }
+        let root = PathBuf::from(self.engine_path.trim());
+        let input = PathBuf::from(self.split_input.trim());
+        let output = PathBuf::from(self.split_output.trim());
+        let python = root.join("python").join("python.exe");
+        let package = root.join("python").join("Lib").join("site-packages").join("stem_engine");
+        let model = root.join("models").join("hub").join("checkpoints").join("955717e8-8726e21a.th");
+        if !python.is_file() || !package.is_dir() || !model.is_file() {
+            self.log(format!("Stem Desktop engine incomplete at {}. Expected python/python.exe, stem_engine package, and htdemucs checkpoint.", root.display()));
+            self.status = "ENGINE MISSING".into();
+            return;
+        }
+        if !input.is_file() {
+            self.log("Choose a valid input audio file before splitting.");
+            self.status = "INPUT MISSING".into();
+            return;
+        }
+        if self.split_output.trim().is_empty() {
+            self.log("Choose an output folder before splitting.");
+            self.status = "OUTPUT MISSING".into();
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&output) {
+            self.log(format!("Cannot create output folder: {e}"));
+            self.status = "ERROR".into();
+            return;
+        }
+
+        self.busy = true;
+        self.status = "SPLITTING".into();
+        self.log(format!("Starting Stem Desktop htdemucs split: {}", input.display()));
+        let (tx, rx) = mpsc::channel();
+        self.receiver = Some(rx);
+        thread::spawn(move || {
+            let script = r#"
+import json, os, sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+models = root / "models"
+os.environ["STEM_ENGINE_MODELS"] = str(models)
+os.environ["TORCH_HOME"] = str(models)
+os.environ["DEMUCS_HOME"] = str(models)
+os.environ["STEM_FFMPEG_DIR"] = str(root / "bin")
+os.environ["PATH"] = str(root / "bin") + os.pathsep + str(root / "python") + os.pathsep + os.environ.get("PATH", "")
+for dll_dir in (root / "python", root / "python" / "DLLs"):
+    if dll_dir.is_dir():
+        try: os.add_dll_directory(str(dll_dir))
+        except (AttributeError, OSError): pass
+sys.path.insert(0, str(root / "python" / "Lib" / "site-packages"))
+from stem_engine.split import split
+def progress(f):
+    print(json.dumps({"event":"progress","fraction":f}), flush=True)
+result = split(sys.argv[2], sys.argv[3], splitter="fast", device="auto", on_progress=progress)
+print(json.dumps({"event":"result","stems":result["stems"],"model":result["model"],"device":result["device"],"seconds":result["seconds"]}), flush=True)
+"#;
+            let result = Command::new(&python)
+                .arg("-c").arg(script)
+                .arg(&root).arg(&input).arg(&output)
+                .current_dir(&root)
+                .env("PYTHONNOUSERSITE", "1")
+                .stdout(Stdio::piped()).stderr(Stdio::piped())
+                .output();
+            let (text, success) = match result {
+                Ok(out) => {
+                    let mut body = String::from_utf8_lossy(&out.stdout).to_string();
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    if !err.is_empty() { body.push_str("\n"); body.push_str(&err); }
+                    if !out.status.success() { body.push_str(&format!("\nExit status: {}", out.status)); }
+                    (body, out.status.success())
+                }
+                Err(e) => (format!("Could not start Stem Desktop Python runtime: {e}"), false),
+            };
+            let _ = tx.send(TaskResult { command: "Stem Desktop AI split".into(), output: text, success });
         });
     }
     fn poll(&mut self) {
@@ -288,19 +364,11 @@ impl eframe::App for RomeApp {
                         if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
                         Self::field(ui, "Output folder", &mut self.split_output);
                         if ui.button("Choose output folder").clicked() { Self::browse(&mut self.split_output, true); }
-                        Self::field(ui, "Stem Desktop engine", &mut self.engine_path);
-                        if ui.button("Choose engine executable").clicked() { Self::browse(&mut self.engine_path, false); }
-                        ui.label("Uses the Stem Desktop engine and its bundled Demucs model. The engine must be present locally.");
-                        if Self::button(ui, "SPLIT AUDIO").clicked() {
-                            let engine = PathBuf::from(&self.engine_path);
-                            if !engine.is_file() {
-                                self.log(format!("AI splitter unavailable: engine executable not found at {}", engine.display()));
-                                self.status = "ENGINE MISSING".into();
-                            } else {
-                                self.log("AI splitter selected. Engine command adapter still needs to be matched to the supplied Stem Desktop build.");
-                                self.status = "ENGINE FOUND".into();
-                            }
-                        }
+                        Self::field(ui, "Stem Desktop engine folder", &mut self.engine_path);
+                        if ui.button("Choose engine folder").clicked() { Self::browse(&mut self.engine_path, true); }
+                        ui.label("Select the extracted resources/engine folder. Uses its bundled htdemucs model locally (CPU or supported GPU).");
+                        ui.label("Output: drums.wav, bass.wav, other.wav, vocals.wav.");
+                        if Self::button(ui, "SPLIT AUDIO").clicked() { self.run_splitter(); }
                     }),
                     _ => Self::frame(ui, |ui| {
                         ui.heading("SYSTEM LOG");
