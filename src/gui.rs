@@ -22,7 +22,7 @@ pub struct RomeApp {
     firmware: String, flash_list: bool, flash_verbose: bool,
     album: String, song_folder: String, remove_index: String,
     split_input: String, split_output: String, engine_path: String,
-    library_path: String,
+    library_path: String, device_songs: Vec<(u16, String)>,
 }
 impl RomeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -54,7 +54,7 @@ impl RomeApp {
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
             remove_index: "0".into(), split_input: String::new(), split_output: String::new(),
-            engine_path: "engine".into(), library_path: "Stem Library".into(),
+            engine_path: "engine".into(), library_path: "Stem Library".into(), device_songs: Vec::new(),
         }
     }
     fn stamp() -> String {
@@ -99,7 +99,9 @@ impl RomeApp {
         if self.busy { return; }
         let root = PathBuf::from(self.engine_path.trim());
         let input = PathBuf::from(self.split_input.trim());
-        let output = PathBuf::from(self.split_output.trim());
+        let output_root = PathBuf::from(self.split_output.trim());
+        let track_name = input.file_stem().and_then(|n| n.to_str()).unwrap_or("Untitled").to_string();
+        let output = output_root.join(&track_name);
         let python = root.join("python").join("python.exe");
         let package = root.join("python").join("Lib").join("site-packages").join("stem_engine");
         let model = root.join("models").join("hub").join("checkpoints").join("955717e8-8726e21a.th");
@@ -126,7 +128,7 @@ impl RomeApp {
 
         self.busy = true;
         self.status = "SPLITTING".into();
-        self.log(format!("Starting Stem Desktop htdemucs split: {}", input.display()));
+        self.log(format!("Splitting \"{}\" into library folder {}", track_name, output.display()));
         let (tx, rx) = mpsc::channel();
         self.receiver = Some(rx);
         thread::spawn(move || {
@@ -168,7 +170,7 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
                 }
                 Err(e) => (format!("Could not start Stem Desktop Python runtime: {e}"), false),
             };
-            let _ = tx.send(TaskResult { command: "Stem Desktop AI split".into(), output: text, success });
+            let _ = tx.send(TaskResult { command: format!("Add song: {}", track_name), output: text, success });
         });
     }
     fn poll(&mut self) {
@@ -178,8 +180,11 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
                 self.log(format!("{} — {}", r.command, if r.success { "SUCCESS" } else { "FAILED" }));
                 for line in r.output.lines() { self.log(line.to_string()); }
                 self.last_output = r.output;
+                self.device_songs = Self::parse_device_songs(&self.last_output);
+                let refresh_after_remove = r.success && r.command == "Remove onboard song";
                 self.status = if r.success { "READY".into() } else { "ERROR".into() };
                 self.busy = false; self.receiver = None;
+                if refresh_after_remove { self.run(vec!["info".into()], "device library refresh"); }
             },
             Err(TryRecvError::Empty) => {},
             Err(TryRecvError::Disconnected) => {
@@ -187,6 +192,21 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
                 self.status = "ERROR".into(); self.busy = false; self.receiver = None;
             }
         }
+    }
+    fn parse_device_songs(output: &str) -> Vec<(u16, String)> {
+        let mut songs = Vec::new();
+        for line in output.lines() {
+            let line = line.trim();
+            if !line.starts_with('[') { continue; }
+            let Some((idx_text, rest)) = line[1..].split_once(']') else { continue; };
+            let Ok(idx) = idx_text.trim().parse::<u16>() else { continue; };
+            let rest = rest.trim();
+            if rest.starts_with("(deleted)") || !rest.starts_with('"') { continue; }
+            if let Some(end) = rest[1..].find('"') {
+                songs.push((idx, rest[1..1 + end].to_string()));
+            }
+        }
+        songs
     }
     fn browse(value: &mut String, folder: bool) {
         let picked = if folder { rfd::FileDialog::new().pick_folder() } else { rfd::FileDialog::new().pick_file() };
@@ -214,7 +234,7 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
             .fill(INK).corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
-        let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "AI SPLIT", "LIBRARY", "LOG"];
+        let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "ADD SONG", "LIBRARY", "LOG"];
         ui.horizontal_wrapped(|ui| {
             for (i, name) in names.iter().enumerate() {
                 let selected = self.tab == i;
@@ -326,16 +346,16 @@ impl eframe::App for RomeApp {
                         if Self::button(ui, "REFRESH LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
                     }),
                     8 => Self::frame(ui, |ui| {
-                        ui.heading("AI STEM SPLITTER");
+                        ui.heading("ADD SONG");
                         Self::field(ui, "Input audio", &mut self.split_input);
                         if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
-                        Self::field(ui, "Output folder", &mut self.split_output);
-                        if ui.button("Choose output folder").clicked() { Self::browse(&mut self.split_output, true); }
+                        ui.label("The song is named after the original audio file and saved automatically in your Stem Library.");
+                        Self::field(ui, "Library folder", &mut self.split_output);
+                        if ui.button("Choose library folder").clicked() { Self::browse(&mut self.split_output, true); }
                         Self::field(ui, "Engine folder", &mut self.engine_path);
                         if ui.button("Choose engine folder").clicked() { Self::browse(&mut self.engine_path, true); }
-                        ui.label("Splits locally using the bundled Stem Desktop model (CPU or supported GPU).");
-                        ui.label("Output files: drums.wav, bass.wav, vocals.wav and other.wav.");
-                        if Self::button(ui, "SPLIT AUDIO").clicked() { self.run_splitter(); }
+                        ui.label("Splits locally into drums.wav, bass.wav, vocals.wav and other.wav.");
+                        if Self::button(ui, "ADD SONG").clicked() { self.run_splitter(); }
                     }),
                     9 => Self::frame(ui, |ui| {
                         ui.heading("STEM LIBRARY");
@@ -345,6 +365,26 @@ impl eframe::App for RomeApp {
                             if ui.button("Use split output folder").clicked() { self.library_path = self.split_output.clone(); }
                         });
                         ui.separator();
+                        ui.heading("ON SP-01");
+                        ui.horizontal(|ui| {
+                            if ui.button("Refresh device songs").clicked() { self.run(vec!["info".into()], "device library refresh"); }
+                            ui.label("Select Remove on a track to delete it from the player.");
+                        });
+                        if self.device_songs.is_empty() {
+                            ui.label("No onboard songs loaded. Refresh the device list to check the SP-01.");
+                        } else {
+                            let songs = self.device_songs.clone();
+                            for (idx, name) in songs {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("{name}  ·  #{idx}")).strong().color(INK));
+                                    if Self::button(ui, "REMOVE").clicked() {
+                                        self.run(vec!["song".into(), "rm".into(), idx.to_string()], "Remove onboard song");
+                                    }
+                                });
+                            }
+                        }
+                        ui.separator();
+                        ui.heading("SPLIT SONGS ON THIS PC");
                         let root = PathBuf::from(self.library_path.trim());
                         if !root.is_dir() {
                             ui.colored_label(RED, "Library folder not found. Choose the folder where split songs are saved.");
