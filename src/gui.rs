@@ -49,12 +49,15 @@ impl RomeApp {
         style.visuals.window_fill = BODY;
         style.visuals.panel_fill = BODY;
         style.visuals.override_text_color = Some(INK);
-        style.visuals.widgets.inactive.bg_fill = FACE;
-        style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, INK);
-        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(225, 222, 213);
-        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, INK);
-        style.visuals.widgets.active.bg_fill = RED;
-        style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
+        style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, BLACK);
+        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BLACK);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::WHITE;
+        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, BLACK);
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.5, BLACK);
+        style.visuals.widgets.active.bg_fill = egui::Color32::WHITE;
+        style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, BLACK);
+        style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, BLACK);
         style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, INK);
         style.visuals.selection.bg_fill = RED;
         style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
@@ -247,8 +250,10 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
         ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
     }
     fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-        ui.add(egui::Button::new(egui::RichText::new(label).strong().color(FACE))
-            .fill(INK).corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
+        ui.add(egui::Button::new(egui::RichText::new(label).strong().color(BLACK))
+            .fill(egui::Color32::WHITE)
+            .stroke(egui::Stroke::new(1.0, BLACK))
+            .corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "ADD SONG", "LIBRARY", "LOG"];
@@ -256,9 +261,10 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
             for (i, name) in names.iter().enumerate() {
                 let selected = self.tab == i;
                 let b = ui.add(egui::Button::new(egui::RichText::new(*name).size(12.0).strong()
-                    .color(if selected { FACE } else { INK }))
-                    .fill(if selected { INK } else { BODY })
-                    .stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(egui::CornerRadius::same(3)));
+                    .color(BLACK))
+                    .fill(egui::Color32::WHITE)
+                    .stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, BLACK))
+                    .corner_radius(egui::CornerRadius::same(3)));
                 if b.clicked() { self.tab = i; }
             }
         });
@@ -280,13 +286,12 @@ impl eframe::App for RomeApp {
                     let ports = serialport::available_ports().unwrap_or_default().into_iter().map(|p| p.port_name).collect::<Vec<_>>();
                     egui::ComboBox::from_id_salt("serial_port_picker")
                         .selected_text(if self.port.is_empty() { "Select COM port" } else { &self.port })
-                        .width(130.0)
+                        .width(150.0)
                         .show_ui(ui, |ui| {
                             for name in &ports {
                                 ui.selectable_value(&mut self.port, name.clone(), name);
                             }
                         });
-                    ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(74.0).hint_text("COM7"));
                 });
             });
         });
@@ -444,8 +449,9 @@ impl eframe::App for RomeApp {
                                                 else if !complete { "MISSING STEMS" }
                                                 else { "PUSH TO SP-01" };
                                             if ui.add_enabled(!already_on_player && valid_player_name && complete && !self.busy,
-                                                egui::Button::new(egui::RichText::new(label).strong().color(FACE))
-                                                    .fill(if already_on_player { GREY } else { INK })
+                                                egui::Button::new(egui::RichText::new(label).strong().color(BLACK))
+                                                    .fill(egui::Color32::WHITE)
+                                                    .stroke(egui::Stroke::new(1.0, BLACK))
                                                     .min_size(egui::vec2(145.0, 32.0))).clicked() {
                                                 self.run(vec!["song".into(), "add-folder".into(), dir.display().to_string()], "Upload library song");
                                             }
