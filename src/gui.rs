@@ -314,12 +314,19 @@ impl eframe::App for RomeApp {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 match self.tab {
                     0 => Self::frame(ui, |ui| {
-                        ui.heading("SP-01 CONTROL");
-                        ui.label("Manage your device, prepare albums and split tracks into stems.");
-                        ui.add_space(8.0);
+                        ui.heading(egui::RichText::new("SP-01 CONTROL").size(24.0).strong());
+                        ui.label("Your music workspace.");
+                        ui.add_space(16.0);
                         ui.horizontal_wrapped(|ui| {
-                            if Self::button(ui, "DEVICE INFO").clicked() { self.run(vec!["info".into()], "info"); }
-                            if Self::button(ui, "SONG LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
+                            if Self::button(ui, "ADD SONG").clicked() { self.tab = 8; }
+                            if Self::button(ui, "SONG LIBRARY").clicked() { self.tab = 9; }
+                            if Self::button(ui, "DEVICE INFO").clicked() { self.tab = 2; }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            if Self::button(ui, "FLASH").clicked() { self.tab = 1; }
+                            if Self::button(ui, "FORMAT").clicked() { self.tab = 3; }
+                            if Self::button(ui, "SYSTEM LOG").clicked() { self.tab = 10; }
+                            if Self::button(ui, "SETTINGS").clicked() { self.tab = 11; }
                         });
                     }),
                     1 => Self::frame(ui, |ui| {
@@ -478,7 +485,7 @@ impl eframe::App for RomeApp {
                             });
                         }
                     }),
-                    _ => Self::frame(ui, |ui| {
+                    10 => Self::frame(ui, |ui| {
                         ui.heading("SYSTEM LOG");
                         ui.horizontal(|ui| {
                             if ui.button("Clear log").clicked() { self.log.clear(); }
@@ -488,8 +495,19 @@ impl eframe::App for RomeApp {
                             for line in &self.log { ui.label(egui::RichText::new(line).monospace().size(12.0).color(INK)); }
                         });
                     }),
+                    11 => Self::frame(ui, |ui| {
+                        ui.heading("SETTINGS");
+                        ui.label("Stable folders used by ROME.");
+                        Self::field(ui, "Engine folder", &mut self.engine_path);
+                        if Self::button(ui, "AUTO-DETECT ENGINE").clicked() { self.engine_path = Self::discover_engine().display().to_string(); }
+                        ui.add_space(8.0);
+                        Self::field(ui, "Library folder", &mut self.library_path);
+                        if Self::button(ui, "BROWSE LIBRARY").clicked() { Self::browse(&mut self.library_path, true); }
+                        self.split_output = self.library_path.clone();
+                    }),
+                    _ => Self::frame(ui, |ui| { ui.heading("ROME"); ui.label("Choose a section from the menu."); }),
                 }
-                if self.tab != 10 {
+                if self.tab != 10 && self.tab != 11 {
                     ui.add_space(12.0);
                     Self::frame(ui, |ui| {
                         ui.horizontal(|ui| {
