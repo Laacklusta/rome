@@ -20,10 +20,9 @@ pub struct RomeApp {
     port: String, tab: usize, busy: bool, receiver: Option<Receiver<TaskResult>>,
     log: Vec<String>, last_output: String, status: String,
     firmware: String, flash_list: bool, flash_verbose: bool,
-    album: String, song_folder: String, song_name: String,
-    stems: [String; 4], remove_index: String,
+    album: String, song_folder: String, remove_index: String,
     split_input: String, split_output: String, engine_path: String,
-    levels: [f32; 4], switches: [bool; 4],
+    library_path: String,
 }
 impl RomeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -33,21 +32,29 @@ impl RomeApp {
         style.visuals.panel_fill = BODY;
         style.visuals.override_text_color = Some(INK);
         style.visuals.widgets.inactive.bg_fill = FACE;
-        style.visuals.widgets.inactive.fg_stroke.color = INK;
-        style.visuals.widgets.hovered.bg_fill = EDGE;
+        style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, INK);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(225, 222, 213);
+        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, INK);
         style.visuals.widgets.active.bg_fill = RED;
+        style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+        style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, INK);
+        style.visuals.widgets.disabled.fg_stroke = egui::Stroke::new(1.0, GREY);
         style.visuals.selection.bg_fill = RED;
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+        style.visuals.extreme_bg_color = egui::Color32::WHITE;
+        style.visuals.code_bg_color = egui::Color32::from_rgb(235, 234, 228);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+        style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         cc.egui_ctx.set_style(style);
         Self {
             port: "COM7".into(), tab: 0, busy: false, receiver: None,
             log: vec!["ROME READY".into()], last_output: String::new(),
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
-            song_name: String::new(), stems: std::array::from_fn(|_| String::new()),
             remove_index: "0".into(), split_input: String::new(), split_output: String::new(),
-            engine_path: "engine".into(),
-            levels: [0.82, 0.82, 0.82, 0.82], switches: [false; 4],
+            engine_path: "engine".into(), library_path: "Stem Library".into(),
         }
     }
     fn stamp() -> String {
@@ -200,18 +207,18 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
             .corner_radius(egui::CornerRadius::same(7)).inner_margin(12.0).show(ui, add).inner
     }
     fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
-        ui.horizontal(|ui| { ui.label(egui::RichText::new(label).color(GREY).size(11.0)); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
+        ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
     }
     fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         ui.add(egui::Button::new(egui::RichText::new(label).strong().color(FACE))
             .fill(INK).corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
-        let names = ["PLAYER", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD", "FOLDER", "REMOVE", "LIST", "AI SPLIT", "LOG"];
+        let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "AI SPLIT", "LIBRARY", "LOG"];
         ui.horizontal_wrapped(|ui| {
             for (i, name) in names.iter().enumerate() {
                 let selected = self.tab == i;
-                let b = ui.add(egui::Button::new(egui::RichText::new(*name).size(10.0).strong()
+                let b = ui.add(egui::Button::new(egui::RichText::new(*name).size(12.0).strong()
                     .color(if selected { FACE } else { INK }))
                     .fill(if selected { INK } else { BODY })
                     .stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(egui::CornerRadius::same(3)));
@@ -219,45 +226,7 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
             }
         });
     }
-    fn device_controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("SP—01").size(20.0).strong());
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new("ROME").size(10.0).color(GREY));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(if self.busy { "● PROCESSING" } else { "● READY" }).size(10.0).strong().color(if self.busy { RED } else { GREY }));
-            });
-        });
-        ui.add_space(6.0);
-        egui::Frame::new().fill(BODY).stroke(egui::Stroke::new(1.0, EDGE))
-            .corner_radius(egui::CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(18, 16)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for i in 0..4 {
-                    ui.vertical(|ui| {
-                        ui.add_sized([54.0, 16.0], egui::Label::new(egui::RichText::new(["DRUMS", "BASS", "VOCALS", "OTHER"][i]).size(9.0).strong().color(GREY)));
-                        let slider = egui::Slider::new(&mut self.levels[i], 0.0..=1.0).vertical().show_value(false).trailing_fill(true);
-                        ui.add_sized([34.0, 150.0], slider);
-                        ui.add(egui::Label::new(egui::RichText::new("●").size(10.0).color(if self.switches[i] { RED } else { GREY })));
-                        let label = if self.switches[i] { "ON" } else { "OFF" };
-                        if ui.add_sized([46.0, 28.0], egui::Button::new(label).fill(if self.switches[i] { RED } else { FACE }).stroke(egui::Stroke::new(1.0, EDGE))).clicked() {
-                            self.switches[i] = !self.switches[i];
-                        }
-                    });
-                    if i != 3 { ui.add_space(9.0); }
-                }
-                ui.separator();
-                ui.vertical(|ui| {
-                    ui.add_space(5.0);
-                    ui.label(egui::RichText::new("▲").size(20.0).color(RED));
-                    ui.add_space(60.0);
-                    ui.label(egui::RichText::new("USB").size(8.0).color(GREY));
-                    ui.label(egui::RichText::new("●").color(GREY));
-                    ui.label(egui::RichText::new("●").color(GREY));
-                });
-            });
-        });
-        ui.label(egui::RichText::new("Faders and switches are visual controls only; device mixer control is not exposed by the current CLI.").size(9.0).color(GREY));
-    }
+
 }
 impl eframe::App for RomeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -269,9 +238,18 @@ impl eframe::App for RomeApp {
                 ui.separator();
                 ui.label(egui::RichText::new("SP—01").size(11.0).color(GREY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(&self.status).size(10.0).strong().color(if self.status == "ERROR" { RED } else { GREY }));
-                    ui.label("PORT");
-                    ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(72.0));
+                    ui.label(egui::RichText::new(&self.status).size(12.0).strong().color(if self.status == "ERROR" { RED } else { GREY }));
+                    ui.label(egui::RichText::new("PORT").strong().color(INK));
+                    let ports = serialport::available_ports().unwrap_or_default().into_iter().map(|p| p.port_name).collect::<Vec<_>>();
+                    egui::ComboBox::from_id_salt("serial_port_picker")
+                        .selected_text(if self.port.is_empty() { "Select COM port" } else { &self.port })
+                        .width(130.0)
+                        .show_ui(ui, |ui| {
+                            for name in &ports {
+                                ui.selectable_value(&mut self.port, name.clone(), name);
+                            }
+                        });
+                    ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(74.0).hint_text("COM7"));
                 });
             });
         });
@@ -280,16 +258,15 @@ impl eframe::App for RomeApp {
             ui.add_space(12.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 match self.tab {
-                    0 => {
-                        Self::frame(ui, |ui| {
-                            self.device_controls(ui);
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                if Self::button(ui, "DEVICE INFO").clicked() { self.run(vec!["info".into()], "info"); }
-                                if Self::button(ui, "SONG LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
-                            });
+                    0 => Self::frame(ui, |ui| {
+                        ui.heading("SP-01 CONTROL");
+                        ui.label("Manage your device, prepare albums and split tracks into stems.");
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if Self::button(ui, "DEVICE INFO").clicked() { self.run(vec!["info".into()], "info"); }
+                            if Self::button(ui, "SONG LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
                         });
-                    }
+                    }),
                     1 => Self::frame(ui, |ui| {
                         ui.heading("FLASH");
                         Self::field(ui, "Firmware .bin", &mut self.firmware);
@@ -315,7 +292,7 @@ impl eframe::App for RomeApp {
                     }),
                     3 => Self::frame(ui, |ui| {
                         ui.heading("FORMAT STORAGE");
-                        ui.colored_label(RED, "This erases every song on the SP-01.");
+                        ui.colored_label(RED, "Warning: formatting erases every song on the SP-01.");
                         if Self::button(ui, "FORMAT DISK").clicked() { self.run(vec!["format".into(), "--yes".into()], "format"); }
                     }),
                     4 => Self::frame(ui, |ui| {
@@ -328,25 +305,15 @@ impl eframe::App for RomeApp {
                         }
                     }),
                     5 => Self::frame(ui, |ui| {
-                        ui.heading("ADD TRACK");
-                        Self::field(ui, "Track name", &mut self.song_name);
-                        for i in 0..4 { Self::field(ui, ["Drums", "Bass", "Vocals", "Other"][i], &mut self.stems[i]); }
-                        if Self::button(ui, "ADD TRACK").clicked() {
-                            let mut a = vec!["song".into(), "add".into(), self.song_name.clone()];
-                            a.extend(self.stems.iter().cloned());
-                            self.run(a, "song add");
-                        }
-                    }),
-                    6 => Self::frame(ui, |ui| {
-                        ui.heading("ADD FROM FOLDER");
+                        ui.heading("ADD TRACK FROM FOLDER");
                         Self::field(ui, "Track folder", &mut self.song_folder);
                         if ui.button("Browse folder").clicked() { Self::browse(&mut self.song_folder, true); }
-                        ui.label("Folder must contain drums.wav, bass.wav, vocals.wav and other.wav.");
+                        ui.label("Select one folder containing drums.wav, bass.wav, vocals.wav and other.wav.");
                         if Self::button(ui, "UPLOAD TRACK").clicked() {
                             self.run(vec!["song".into(), "add-folder".into(), self.song_folder.clone()], "song add-folder");
                         }
                     }),
-                    7 => Self::frame(ui, |ui| {
+                    6 => Self::frame(ui, |ui| {
                         ui.heading("REMOVE TRACK");
                         Self::field(ui, "Catalog index", &mut self.remove_index);
                         ui.colored_label(RED, "This permanently removes the selected catalog entry.");
@@ -354,30 +321,70 @@ impl eframe::App for RomeApp {
                             self.run(vec!["song".into(), "rm".into(), self.remove_index.clone()], "song rm");
                         }
                     }),
-                    8 => Self::frame(ui, |ui| {
-                        ui.heading("SONG LIST");
+                    7 => Self::frame(ui, |ui| {
+                        ui.heading("DEVICE SONG LIST");
                         if Self::button(ui, "REFRESH LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
                     }),
-                    9 => Self::frame(ui, |ui| {
+                    8 => Self::frame(ui, |ui| {
                         ui.heading("AI STEM SPLITTER");
                         Self::field(ui, "Input audio", &mut self.split_input);
                         if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
                         Self::field(ui, "Output folder", &mut self.split_output);
                         if ui.button("Choose output folder").clicked() { Self::browse(&mut self.split_output, true); }
-                        Self::field(ui, "Stem Desktop engine folder", &mut self.engine_path);
+                        Self::field(ui, "Engine folder", &mut self.engine_path);
                         if ui.button("Choose engine folder").clicked() { Self::browse(&mut self.engine_path, true); }
-                        ui.label("Select the extracted resources/engine folder. Uses its bundled htdemucs model locally (CPU or supported GPU).");
-                        ui.label("Output: drums.wav, bass.wav, other.wav, vocals.wav.");
+                        ui.label("Splits locally using the bundled Stem Desktop model (CPU or supported GPU).");
+                        ui.label("Output files: drums.wav, bass.wav, vocals.wav and other.wav.");
                         if Self::button(ui, "SPLIT AUDIO").clicked() { self.run_splitter(); }
+                    }),
+                    9 => Self::frame(ui, |ui| {
+                        ui.heading("STEM LIBRARY");
+                        Self::field(ui, "Library folder", &mut self.library_path);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Browse folder").clicked() { Self::browse(&mut self.library_path, true); }
+                            if ui.button("Use split output folder").clicked() { self.library_path = self.split_output.clone(); }
+                        });
+                        ui.separator();
+                        let root = PathBuf::from(self.library_path.trim());
+                        if !root.is_dir() {
+                            ui.colored_label(RED, "Library folder not found. Choose the folder where split songs are saved.");
+                        } else {
+                            let mut folders = std::fs::read_dir(&root).ok().into_iter().flatten()
+                                .filter_map(Result::ok).filter(|e| e.path().is_dir())
+                                .map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>();
+                            folders.sort_by_key(|v| v.to_lowercase());
+                            if folders.is_empty() {
+                                ui.label("No split-song folders found yet. Split a song into this folder to populate your library.");
+                            }
+                            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                                for folder in folders {
+                                    Self::frame(ui, |ui| {
+                                        ui.label(egui::RichText::new(&folder).strong().size(15.0).color(INK));
+                                        let dir = root.join(&folder);
+                                        for stem in ["drums.wav", "bass.wav", "vocals.wav", "other.wav"] {
+                                            let exists = dir.join(stem).is_file();
+                                            ui.horizontal(|ui| {
+                                                ui.label(egui::RichText::new(if exists { "●" } else { "○" }).color(if exists { egui::Color32::from_rgb(42, 145, 86) } else { RED }));
+                                                ui.label(egui::RichText::new(stem).color(INK).size(12.0));
+                                            });
+                                        }
+                                        if ui.button("Open song folder").clicked() {
+                                            #[cfg(target_os = "windows")]
+                                            { let _ = Command::new("explorer").arg(&dir).spawn(); }
+                                        }
+                                    });
+                                }
+                            });
+                        }
                     }),
                     _ => Self::frame(ui, |ui| {
                         ui.heading("SYSTEM LOG");
                         ui.horizontal(|ui| {
                             if ui.button("Clear log").clicked() { self.log.clear(); }
-                            if ui.button("Copy log").clicked() { ctx.copy_text(self.log.join("\n")); }
+                            if ui.button("Copy log").clicked() { ctx.copy_text(self.log.join("\\n")); }
                         });
                         egui::ScrollArea::vertical().max_height(520.0).stick_to_bottom(true).show(ui, |ui| {
-                            for line in &self.log { ui.label(egui::RichText::new(line).monospace().size(10.0)); }
+                            for line in &self.log { ui.label(egui::RichText::new(line).monospace().size(12.0).color(INK)); }
                         });
                     }),
                 }
@@ -385,11 +392,11 @@ impl eframe::App for RomeApp {
                     ui.add_space(12.0);
                     Self::frame(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("LAST OUTPUT").size(10.0).strong().color(GREY));
+                            ui.label(egui::RichText::new("LAST OUTPUT").size(12.0).strong().color(INK));
                             if ui.button("Open full log").clicked() { self.tab = 10; }
                         });
                         egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
-                            ui.label(egui::RichText::new(if self.last_output.is_empty() { "No command output yet.".into() } else { self.last_output.clone() }).monospace().size(10.0));
+                            ui.label(egui::RichText::new(if self.last_output.is_empty() { "No command output yet.".into() } else { self.last_output.clone() }).monospace().size(12.0).color(INK));
                         });
                     });
                 }
@@ -400,8 +407,8 @@ impl eframe::App for RomeApp {
 }
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 760.0])
-            .with_min_inner_size([600.0, 620.0]).with_title("ROME — SP-01"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([980.0, 820.0])
+            .with_min_inner_size([760.0, 680.0]).with_title("ROME — SP-01"),
         ..Default::default()
     };
     eframe::run_native("ROME — SP-01", options, Box::new(|cc| Ok(Box::new(RomeApp::new(cc)))))
