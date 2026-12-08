@@ -285,7 +285,7 @@ impl eframe::App for RomeApp {
                             ui.add_space(18.0);
                             ui.label(egui::RichText::new("CURRENT TASK").size(10.0).strong().color(MUTED));
                             ui.label(egui::RichText::new(&self.activity).size(14.0).color(TEXT));
-                            if self.busy { ui.add(egui::ProgressBar::new(0.35).animate(true).show_percentage()); }
+                            if self.busy { ui.spinner(); }
                         });
                     });
                     ui.add_space(16.0);
