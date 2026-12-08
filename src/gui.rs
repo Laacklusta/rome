@@ -320,7 +320,7 @@ impl eframe::App for RomeApp {
                 .show(ctx, |ui| {
                     ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
                     for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE INFO",2),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS",11)] {
-                        if ui.add_sized([ui.available_width(), 48.0], egui::Button::new(egui::RichText::new(label).strong().color(BLACK)).fill(egui::Color32::WHITE).stroke(egui::Stroke::new(1.0, BLACK))).clicked() {
+                        if Self::button(ui, label).clicked() {
                             self.tab = destination;
                             self.menu_open = false;
                         }
@@ -409,7 +409,7 @@ impl eframe::App for RomeApp {
                         ui.horizontal_wrapped(|ui| {
                             for (label, mode) in [("AI SPLIT AUDIO",0),("IMPORT TRACK FOLDER",1),("IMPORT ALBUM",2)] {
                                 let selected = self.add_mode == mode;
-                                if ui.add_sized([180.0, 44.0], egui::Button::new(egui::RichText::new(label).strong().color(BLACK)).fill(egui::Color32::WHITE).stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, BLACK))).clicked() { self.add_mode = mode; }
+                                if Self::button(ui, label).clicked() { self.add_mode = mode; }
                             }
                         });
                         ui.separator();
