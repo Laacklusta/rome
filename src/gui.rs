@@ -1,318 +1,340 @@
 use eframe::egui;
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::{
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-const BG: egui::Color32 = egui::Color32::from_rgb(18, 20, 21);
-const PANEL: egui::Color32 = egui::Color32::from_rgb(29, 32, 33);
-const PANEL_ALT: egui::Color32 = egui::Color32::from_rgb(38, 42, 43);
-const TEXT: egui::Color32 = egui::Color32::from_rgb(239, 239, 229);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(151, 157, 153);
-const ACID: egui::Color32 = egui::Color32::from_rgb(213, 235, 82);
-const ORANGE: egui::Color32 = egui::Color32::from_rgb(255, 112, 66);
+const BODY: egui::Color32 = egui::Color32::from_rgb(232, 231, 225);
+const FACE: egui::Color32 = egui::Color32::from_rgb(246, 245, 239);
+const EDGE: egui::Color32 = egui::Color32::from_rgb(202, 201, 194);
+const INK: egui::Color32 = egui::Color32::from_rgb(25, 26, 25);
+const GREY: egui::Color32 = egui::Color32::from_rgb(120, 121, 116);
+const RED: egui::Color32 = egui::Color32::from_rgb(208, 75, 82);
+const BLACK: egui::Color32 = egui::Color32::from_rgb(15, 17, 17);
 
-enum TaskResult { Device(String), Upload(String) }
-
+struct TaskResult { command: String, output: String, success: bool }
 pub struct RomeApp {
-    port: String,
-    album_path: String,
-    song_path: String,
-    status: String,
-    device_output: String,
-    activity: String,
-    busy: bool,
-    receiver: Option<Receiver<TaskResult>>,
-    selected_tab: usize,
+    port: String, tab: usize, busy: bool, receiver: Option<Receiver<TaskResult>>,
+    log: Vec<String>, last_output: String, status: String,
+    firmware: String, flash_list: bool, flash_verbose: bool,
+    album: String, song_folder: String, song_name: String,
+    stems: [String; 4], remove_index: String,
+    split_input: String, split_output: String, engine_path: String,
+    levels: [f32; 4], switches: [bool; 4],
 }
-
 impl RomeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals.dark_mode = true;
-        style.visuals.window_fill = BG;
-        style.visuals.panel_fill = BG;
-        style.visuals.override_text_color = Some(TEXT);
-        style.visuals.widgets.inactive.bg_fill = PANEL_ALT;
-        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(54, 60, 59);
-        style.visuals.widgets.active.bg_fill = ACID;
-        style.visuals.selection.bg_fill = ACID;
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.visuals.dark_mode = false;
+        style.visuals.window_fill = BODY;
+        style.visuals.panel_fill = BODY;
+        style.visuals.override_text_color = Some(INK);
+        style.visuals.widgets.inactive.bg_fill = FACE;
+        style.visuals.widgets.inactive.fg_stroke.color = INK;
+        style.visuals.widgets.hovered.bg_fill = EDGE;
+        style.visuals.widgets.active.bg_fill = RED;
+        style.visuals.selection.bg_fill = RED;
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         cc.egui_ctx.set_style(style);
         Self {
-            port: "COM7".into(),
-            album_path: String::new(),
-            song_path: String::new(),
-            status: "NOT CONNECTED".into(),
-            device_output: "Connect your SP-01 and select Refresh.".into(),
-            activity: "Ready when you are.".into(),
-            busy: false,
-            receiver: None,
-            selected_tab: 0,
+            port: "COM7".into(), tab: 0, busy: false, receiver: None,
+            log: vec!["ROME READY".into()], last_output: String::new(),
+            status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
+            flash_verbose: false, album: String::new(), song_folder: String::new(),
+            song_name: String::new(), stems: std::array::from_fn(|_| String::new()),
+            remove_index: "0".into(), split_input: String::new(), split_output: String::new(),
+            engine_path: "engine\\python\\Scripts\\stem-engine.exe".into(),
+            levels: [0.82, 0.82, 0.82, 0.82], switches: [false; 4],
         }
     }
-
-    fn start_task(&mut self, args: Vec<String>, upload: bool) {
+    fn stamp() -> String {
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        format!("[{}]", secs)
+    }
+    fn log(&mut self, s: impl Into<String>) { self.log.push(format!("{} {}", Self::stamp(), s.into())); }
+    fn run_cli(&mut self, args: Vec<String>, label: &str) {
         if self.busy { return; }
         self.busy = true;
-        self.activity = if upload { "Uploading to SP-01…" } else { "Checking device…" }.into();
+        self.status = "BUSY".into();
+        self.log(format!("> rome {}", args.join(" ")));
+        let label = label.to_string();
         let (tx, rx) = mpsc::channel();
         self.receiver = Some(rx);
         let port = self.port.trim().to_owned();
         thread::spawn(move || {
-            let exe = std::env::current_exe().expect("cannot locate Rome executable");
-            let mut command = Command::new(exe);
-            command.args(args);
-            if !port.is_empty() { command.args(["--port", &port]); }
-            command.stdout(Stdio::piped()).stderr(Stdio::piped());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                command.creation_flags(0x08000000);
-            }
-            let result = command.output().map(|out| {
-                let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-                text.push_str(&String::from_utf8_lossy(&out.stderr));
-                if !out.status.success() {
-                    text.push_str(&format!("\nProcess exited with: {}", out.status));
+            let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                let mut cmd = Command::new(exe);
+                cmd.args(&args);
+                if !port.is_empty() && !args.iter().any(|a| a == "--port" || a == "-p") {
+                    cmd.args(["--port", &port]);
                 }
-                text
-            }).unwrap_or_else(|e| format!("Could not start Rome command: {e}"));
-            let _ = tx.send(if upload { TaskResult::Upload(result) } else { TaskResult::Device(result) });
+                cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+                #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
+                cmd.output().map_err(|e| e.to_string())
+            });
+            let (output, success) = match result {
+                Ok(out) => {
+                    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    if !err.is_empty() { if !text.is_empty() { text.push('\n'); } text.push_str(&err); }
+                    if !out.status.success() { text.push_str(&format!("\nExit status: {}", out.status)); }
+                    (text, out.status.success())
+                },
+                Err(e) => (format!("Could not run command: {e}"), false),
+            };
+            let _ = tx.send(TaskResult { command: label, output, success });
         });
     }
-
-    fn refresh_device(&mut self) {
-        self.start_task(vec!["info".into()], false);
-    }
-
-    fn upload_album(&mut self) {
-        if self.album_path.trim().is_empty() {
-            self.activity = "Choose an album folder first.".into();
-            return;
-        }
-        self.start_task(vec!["album".into(), self.album_path.clone()], true);
-    }
-
-    fn upload_song_folder(&mut self) {
-        if self.song_path.trim().is_empty() {
-            self.activity = "Choose a song folder first.".into();
-            return;
-        }
-        self.start_task(vec!["song".into(), "add-folder".into(), self.song_path.clone()], true);
-    }
-
-    fn poll_task(&mut self) {
+    fn poll(&mut self) {
         let Some(rx) = &self.receiver else { return; };
         match rx.try_recv() {
-            Ok(TaskResult::Device(output)) => {
-                self.device_output = output.clone();
-                self.status = if output.to_lowercase().contains("songs:") || output.to_lowercase().contains("disk:") { "DEVICE RESPONDED".into() } else { "CHECK DEVICE".into() };
-                self.activity = "Device check finished.".into();
-                self.busy = false;
-                self.receiver = None;
-            }
-            Ok(TaskResult::Upload(output)) => {
-                self.activity = if output.contains("upload complete") { "Upload complete.".into() } else { "Upload finished — review the log.".into() };
-                self.device_output = output;
-                self.busy = false;
-                self.receiver = None;
-            }
-            Err(TryRecvError::Empty) => {}
+            Ok(r) => {
+                self.log(format!("{} — {}", r.command, if r.success { "SUCCESS" } else { "FAILED" }));
+                for line in r.output.lines() { self.log(line.to_string()); }
+                self.last_output = r.output;
+                self.status = if r.success { "READY".into() } else { "ERROR".into() };
+                self.busy = false; self.receiver = None;
+            },
+            Err(TryRecvError::Empty) => {},
             Err(TryRecvError::Disconnected) => {
-                self.activity = "Background task stopped unexpectedly.".into();
-                self.busy = false;
-                self.receiver = None;
+                self.log("Background command disconnected");
+                self.status = "ERROR".into(); self.busy = false; self.receiver = None;
             }
         }
     }
-
-    fn section_title(ui: &mut egui::Ui, eyebrow: &str, title: &str) {
-        ui.label(egui::RichText::new(eyebrow).size(10.0).strong().color(ACID));
-        ui.label(egui::RichText::new(title).size(24.0).strong().color(TEXT));
+    fn browse(value: &mut String, folder: bool) {
+        let picked = if folder { rfd::FileDialog::new().pick_folder() } else { rfd::FileDialog::new().pick_file() };
+        if let Some(p) = picked { *value = p.display().to_string(); }
     }
-
-    fn action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-        ui.add_sized([ui.available_width(), 42.0], egui::Button::new(egui::RichText::new(label).strong().color(BG)).fill(ACID).corner_radius(6.0))
+    fn port_args(&self) -> Vec<String> {
+        if self.port.trim().is_empty() { vec![] } else { vec!["--port".into(), self.port.trim().into()] }
     }
-
-    fn panel<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-        egui::Frame::new().fill(PANEL).corner_radius(10.0).inner_margin(16.0).show(ui, add).inner
+    fn run(&mut self, mut args: Vec<String>, label: &str) {
+        // Clap accepts --port on each device subcommand; keep it next to that subcommand.
+        if !self.port.trim().is_empty() && !args.iter().any(|a| a == "--port" || a == "-p") {
+            args.push("--port".into()); args.push(self.port.trim().into());
+        }
+        self.run_cli(args, label);
+    }
+    fn frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        egui::Frame::new().fill(FACE).stroke(egui::Stroke::new(1.0, EDGE))
+            .corner_radius(egui::CornerRadius::same(7)).inner_margin(12.0).show(ui, add).inner
+    }
+    fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
+        ui.horizontal(|ui| { ui.label(egui::RichText::new(label).color(GREY).size(11.0)); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
+    }
+    fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+        ui.add(egui::Button::new(egui::RichText::new(label).strong().color(FACE))
+            .fill(INK).corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
+    }
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        let names = ["PLAYER", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD", "FOLDER", "REMOVE", "LIST", "AI SPLIT", "LOG"];
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in names.iter().enumerate() {
+                let selected = self.tab == i;
+                let b = ui.add(egui::Button::new(egui::RichText::new(*name).size(10.0).strong()
+                    .color(if selected { FACE } else { INK }))
+                    .fill(if selected { INK } else { BODY })
+                    .stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(egui::CornerRadius::same(3)));
+                if b.clicked() { self.tab = i; }
+            }
+        });
+    }
+    fn device_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("SP—01").size(20.0).strong());
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("ROME").size(10.0).color(GREY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(if self.busy { "● PROCESSING" } else { "● READY" }).size(10.0).strong().color(if self.busy { RED } else { GREY }));
+            });
+        });
+        ui.add_space(6.0);
+        egui::Frame::new().fill(BODY).stroke(egui::Stroke::new(1.0, EDGE))
+            .corner_radius(egui::CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(18, 16)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for i in 0..4 {
+                    ui.vertical(|ui| {
+                        ui.add_sized([54.0, 16.0], egui::Label::new(egui::RichText::new(["DRUMS", "BASS", "VOCALS", "OTHER"][i]).size(9.0).strong().color(GREY)));
+                        let slider = egui::Slider::new(&mut self.levels[i], 0.0..=1.0).vertical().show_value(false).trailing_fill(true);
+                        ui.add_sized([34.0, 150.0], slider);
+                        ui.add(egui::Label::new(egui::RichText::new("●").size(10.0).color(if self.switches[i] { RED } else { GREY })));
+                        let label = if self.switches[i] { "ON" } else { "OFF" };
+                        if ui.add_sized([46.0, 28.0], egui::Button::new(label).fill(if self.switches[i] { RED } else { FACE }).stroke(egui::Stroke::new(1.0, EDGE))).clicked() {
+                            self.switches[i] = !self.switches[i];
+                        }
+                    });
+                    if i != 3 { ui.add_space(9.0); }
+                }
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.add_space(5.0);
+                    ui.label(egui::RichText::new("▲").size(20.0).color(RED));
+                    ui.add_space(60.0);
+                    ui.label(egui::RichText::new("USB").size(8.0).color(GREY));
+                    ui.label(egui::RichText::new("●").color(GREY));
+                    ui.label(egui::RichText::new("●").color(GREY));
+                });
+            });
+        });
+        ui.label(egui::RichText::new("Faders and switches are visual controls only; device mixer control is not exposed by the current CLI.").size(9.0).color(GREY));
     }
 }
-
 impl eframe::App for RomeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_task();
-        egui::TopBottomPanel::top("topbar").frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(22, 14))).show(ctx, |ui| {
+        self.poll();
+        egui::TopBottomPanel::top("device_header").frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::symmetric(16, 10))).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("R").size(26.0).strong().color(ACID));
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("ROME").size(16.0).strong().color(TEXT));
-                    ui.label(egui::RichText::new("SP-01 STEM WORKSTATION").size(9.0).strong().color(MUTED));
-                });
+                ui.label(egui::RichText::new("R").size(22.0).strong().color(RED));
+                ui.label(egui::RichText::new("ROME").size(15.0).strong());
+                ui.separator();
+                ui.label(egui::RichText::new("SP—01").size(11.0).color(GREY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("PRIVATE BUILD  /  WINDOWS").size(10.0).color(MUTED));
-                    ui.add_space(18.0);
-                    ui.label(egui::RichText::new(if self.busy { "● WORKING" } else { "● READY" }).size(11.0).strong().color(if self.busy { ORANGE } else { ACID }));
+                    ui.label(egui::RichText::new(&self.status).size(10.0).strong().color(if self.status == "ERROR" { RED } else { GREY }));
+                    ui.label("PORT");
+                    ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(72.0));
                 });
             });
         });
-
-        egui::SidePanel::left("nav").exact_width(176.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BODY).inner_margin(egui::Margin::same(14))).show(ctx, |ui| {
+            self.tabs(ui);
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("WORKSPACE").size(10.0).strong().color(MUTED));
-            ui.add_space(10.0);
-            for (i, label) in ["Overview", "Upload", "Device", "Activity"].iter().enumerate() {
-                let selected = self.selected_tab == i;
-                let response = ui.add_sized([ui.available_width(), 38.0], egui::Button::new(egui::RichText::new(*label).strong().color(if selected { ACID } else { TEXT })).fill(if selected { PANEL_ALT } else { BG }).corner_radius(6.0));
-                if response.clicked() { self.selected_tab = i; }
-            }
-            ui.add_space(24.0);
-            ui.separator();
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new("CONNECTED DEVICE").size(9.0).strong().color(MUTED));
-            ui.label(egui::RichText::new("TE  /  SP-01").size(14.0).strong().color(TEXT));
-            ui.label(egui::RichText::new(&self.status).size(10.0).strong().color(ACID));
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("Firmware is left untouched.").size(10.0).color(MUTED));
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.label(egui::RichText::new("ROME  •  PERSONAL EDITION").size(9.0).color(MUTED));
-            });
-        });
-
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(24))).show(ctx, |ui| {
-            match self.selected_tab {
-                1 => {
-                    Self::section_title(ui, "LIBRARY / TRANSFER", "Upload stems");
-                    ui.add_space(16.0);
-                    ui.columns(2, |cols| {
-                        Self::panel(&mut cols[0], |ui| {
-                            ui.label(egui::RichText::new("SINGLE TRACK").size(10.0).strong().color(ACID));
-                            ui.label(egui::RichText::new("Upload a stem folder").size(18.0).strong());
-                            ui.label(egui::RichText::new("Folder must contain drums.wav, bass.wav, vocals.wav and other.wav.").size(12.0).color(MUTED));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                match self.tab {
+                    0 => {
+                        Self::frame(ui, |ui| {
+                            self.device_controls(ui);
                             ui.add_space(12.0);
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.song_path).hint_text("Choose song folder…").desired_width(ui.available_width()-76.0));
-                                if ui.button("Browse").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().pick_folder() { self.song_path = p.display().to_string(); }
-                                }
+                                if Self::button(ui, "DEVICE INFO").clicked() { self.run(vec!["info".into()], "info"); }
+                                if Self::button(ui, "SONG LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
                             });
-                            ui.add_space(10.0);
-                            if Self::action_button(ui, "UPLOAD TRACK").clicked() { self.upload_song_folder(); }
                         });
-                        Self::panel(&mut cols[1], |ui| {
-                            ui.label(egui::RichText::new("ALBUM").size(10.0).strong().color(ACID));
-                            ui.label(egui::RichText::new("Upload a full album").size(18.0).strong());
-                            ui.label(egui::RichText::new("Each track is a subfolder with the four named WAV stems. Tracks upload alphabetically.").size(12.0).color(MUTED));
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.album_path).hint_text("Choose album folder…").desired_width(ui.available_width()-76.0));
-                                if ui.button("Browse").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().pick_folder() { self.album_path = p.display().to_string(); }
-                                }
-                            });
-                            ui.add_space(10.0);
-                            if Self::action_button(ui, "UPLOAD ALBUM").clicked() { self.upload_album(); }
-                        });
-                    });
-                    ui.add_space(16.0);
-                    Self::panel(ui, |ui| {
-                        ui.label(egui::RichText::new("AI STEM SPLITTING").size(10.0).strong().color(ORANGE));
-                        ui.label(egui::RichText::new("Stem Desktop engine integration is the next build step.").size(13.0).color(TEXT));
-                        ui.label(egui::RichText::new("This build does not yet expose Split & Upload, so it won't show a fake working control.").size(11.0).color(MUTED));
-                    });
-                }
-                2 => {
-                    Self::section_title(ui, "HARDWARE / CONNECTION", "Device");
-                    ui.add_space(16.0);
-                    Self::panel(ui, |ui| {
+                    }
+                    1 => Self::frame(ui, |ui| {
+                        ui.heading("FLASH");
+                        Self::field(ui, "Firmware .bin", &mut self.firmware);
                         ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new("SP-01").size(28.0).strong().color(TEXT));
-                                ui.label(egui::RichText::new("USB • CDC SERIAL").size(10.0).strong().color(MUTED));
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(&self.status).size(11.0).strong().color(ACID));
-                            });
+                            if ui.button("Browse").clicked() { Self::browse(&mut self.firmware, false); }
+                            ui.checkbox(&mut self.flash_list, "List bootloader ports");
+                            ui.checkbox(&mut self.flash_verbose, "Verbose");
                         });
-                        ui.add_space(14.0);
+                        if Self::button(ui, "FLASH FIRMWARE").clicked() {
+                            let mut a = vec!["flash".into()];
+                            if self.flash_list { a.push("--list".into()); }
+                            else {
+                                if !self.port.trim().is_empty() { a.extend(["--port".into(), self.port.trim().into()]); }
+                                if !self.firmware.trim().is_empty() { a.push(self.firmware.trim().into()); }
+                            }
+                            if self.flash_verbose { a.push("--verbose".into()); }
+                            self.run(a, "flash");
+                        }
+                    }),
+                    2 => Self::frame(ui, |ui| {
+                        ui.heading("DEVICE INFO");
+                        if Self::button(ui, "READ DEVICE").clicked() { self.run(vec!["info".into()], "info"); }
+                    }),
+                    3 => Self::frame(ui, |ui| {
+                        ui.heading("FORMAT STORAGE");
+                        ui.colored_label(RED, "This erases every song on the SP-01.");
+                        if Self::button(ui, "FORMAT DISK").clicked() { self.run(vec!["format".into(), "--yes".into()], "format"); }
+                    }),
+                    4 => Self::frame(ui, |ui| {
+                        ui.heading("ALBUM UPLOAD");
+                        Self::field(ui, "Album folder", &mut self.album);
+                        if ui.button("Browse folder").clicked() { Self::browse(&mut self.album, true); }
+                        ui.label("Each track is a subfolder containing drums.wav, bass.wav, vocals.wav and other.wav.");
+                        if Self::button(ui, "UPLOAD ALBUM").clicked() {
+                            self.run(vec!["album".into(), self.album.clone()], "album upload");
+                        }
+                    }),
+                    5 => Self::frame(ui, |ui| {
+                        ui.heading("ADD TRACK");
+                        Self::field(ui, "Track name", &mut self.song_name);
+                        for i in 0..4 { Self::field(ui, ["Drums", "Bass", "Vocals", "Other"][i], &mut self.stems[i]); }
+                        if Self::button(ui, "ADD TRACK").clicked() {
+                            let mut a = vec!["song".into(), "add".into(), self.song_name.clone()];
+                            a.extend(self.stems.iter().cloned());
+                            self.run(a, "song add");
+                        }
+                    }),
+                    6 => Self::frame(ui, |ui| {
+                        ui.heading("ADD FROM FOLDER");
+                        Self::field(ui, "Track folder", &mut self.song_folder);
+                        if ui.button("Browse folder").clicked() { Self::browse(&mut self.song_folder, true); }
+                        ui.label("Folder must contain drums.wav, bass.wav, vocals.wav and other.wav.");
+                        if Self::button(ui, "UPLOAD TRACK").clicked() {
+                            self.run(vec!["song".into(), "add-folder".into(), self.song_folder.clone()], "song add-folder");
+                        }
+                    }),
+                    7 => Self::frame(ui, |ui| {
+                        ui.heading("REMOVE TRACK");
+                        Self::field(ui, "Catalog index", &mut self.remove_index);
+                        ui.colored_label(RED, "This permanently removes the selected catalog entry.");
+                        if Self::button(ui, "REMOVE TRACK").clicked() {
+                            self.run(vec!["song".into(), "rm".into(), self.remove_index.clone()], "song rm");
+                        }
+                    }),
+                    8 => Self::frame(ui, |ui| {
+                        ui.heading("SONG LIST");
+                        if Self::button(ui, "REFRESH LIST").clicked() { self.run(vec!["song".into(), "list".into()], "song list"); }
+                    }),
+                    9 => Self::frame(ui, |ui| {
+                        ui.heading("AI STEM SPLITTER");
+                        Self::field(ui, "Input audio", &mut self.split_input);
+                        if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
+                        Self::field(ui, "Output folder", &mut self.split_output);
+                        if ui.button("Choose output folder").clicked() { Self::browse(&mut self.split_output, true); }
+                        Self::field(ui, "Stem Desktop engine", &mut self.engine_path);
+                        if ui.button("Choose engine executable").clicked() { Self::browse(&mut self.engine_path, false); }
+                        ui.label("Uses the Stem Desktop engine and its bundled Demucs model. The engine must be present locally.");
+                        if Self::button(ui, "SPLIT AUDIO").clicked() {
+                            let engine = PathBuf::from(&self.engine_path);
+                            if !engine.is_file() {
+                                self.log(format!("AI splitter unavailable: engine executable not found at {}", engine.display()));
+                                self.status = "ENGINE MISSING".into();
+                            } else {
+                                self.log("AI splitter selected. Engine command adapter still needs to be matched to the supplied Stem Desktop build.");
+                                self.status = "ENGINE FOUND".into();
+                            }
+                        }
+                    }),
+                    _ => Self::frame(ui, |ui| {
+                        ui.heading("SYSTEM LOG");
                         ui.horizontal(|ui| {
-                            ui.label("Serial port");
-                            ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(120.0));
-                            if ui.button("REFRESH DEVICE").clicked() { self.refresh_device(); }
+                            if ui.button("Clear log").clicked() { self.log.clear(); }
+                            if ui.button("Copy log").clicked() { ctx.copy_text(self.log.join("\n")); }
                         });
-                        ui.add_space(10.0);
-                        ui.label(egui::RichText::new(&self.device_output).monospace().size(11.0).color(MUTED));
-                    });
+                        egui::ScrollArea::vertical().max_height(520.0).stick_to_bottom(true).show(ui, |ui| {
+                            for line in &self.log { ui.label(egui::RichText::new(line).monospace().size(10.0)); }
+                        });
+                    }),
                 }
-                3 => {
-                    Self::section_title(ui, "SYSTEM / OUTPUT", "Activity");
-                    ui.add_space(16.0);
-                    Self::panel(ui, |ui| {
-                        ui.label(egui::RichText::new(&self.activity).size(15.0).strong().color(ACID));
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(&self.device_output).monospace().size(11.0).color(MUTED));
-                    });
-                }
-                _ => {
-                    Self::section_title(ui, "YOUR SP-01 / YOUR STEMS", "Make the player yours.");
-                    ui.add_space(16.0);
-                    ui.columns(2, |cols| {
-                        Self::panel(&mut cols[0], |ui| {
-                            ui.label(egui::RichText::new("DEVICE DISPLAY").size(10.0).strong().color(ACID));
-                            ui.add_space(6.0);
-                            egui::Frame::new().fill(egui::Color32::from_rgb(9, 12, 12)).corner_radius(6.0).inner_margin(16.0).show(ui, |ui| {
-                                ui.label(egui::RichText::new("SP-01  /  ROME").size(10.0).strong().color(ACID));
-                                ui.add_space(12.0);
-                                ui.label(egui::RichText::new("STEM PLAYER").size(24.0).strong().color(TEXT));
-                                ui.label(egui::RichText::new("READY FOR YOUR NEXT TRACK").size(9.0).color(MUTED));
-                                ui.add_space(12.0);
-                                ui.horizontal(|ui| {
-                                    for color in [ACID, ORANGE, egui::Color32::from_rgb(87, 180, 194), egui::Color32::from_rgb(177, 144, 210)] {
-                                        ui.add_sized([26.0, 5.0], egui::Label::new(egui::RichText::new("━━").color(color)));
-                                    }
-                                });
-                            });
-                            ui.add_space(12.0);
-                            ui.label(egui::RichText::new("Minimal controls. Maximum focus.").size(12.0).color(MUTED));
-                        });
-                        Self::panel(&mut cols[1], |ui| {
-                            ui.label(egui::RichText::new("QUICK ACTIONS").size(10.0).strong().color(ACID));
-                            ui.add_space(8.0);
-                            if Self::action_button(ui, "CHECK SP-01").clicked() { self.refresh_device(); }
-                            ui.add_space(8.0);
-                            if ui.add_sized([ui.available_width(), 42.0], egui::Button::new(egui::RichText::new("OPEN UPLOAD WORKSPACE").strong().color(TEXT)).fill(PANEL_ALT).corner_radius(6.0)).clicked() { self.selected_tab = 1; }
-                            ui.add_space(18.0);
-                            ui.label(egui::RichText::new("CURRENT TASK").size(10.0).strong().color(MUTED));
-                            ui.label(egui::RichText::new(&self.activity).size(14.0).color(TEXT));
-                            if self.busy { ui.spinner(); }
-                        });
-                    });
-                    ui.add_space(16.0);
-                    Self::panel(ui, |ui| {
+                if self.tab != 10 {
+                    ui.add_space(12.0);
+                    Self::frame(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("DESIGN NOTE").size(10.0).strong().color(ACID));
-                            ui.label(egui::RichText::new("TE-inspired industrial minimalism • graphite • warm white • acid accent").size(11.0).color(MUTED));
+                            ui.label(egui::RichText::new("LAST OUTPUT").size(10.0).strong().color(GREY));
+                            if ui.button("Open full log").clicked() { self.tab = 10; }
+                        });
+                        egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
+                            ui.label(egui::RichText::new(if self.last_output.is_empty() { "No command output yet.".into() } else { self.last_output.clone() }).monospace().size(10.0));
                         });
                     });
                 }
-            }
-            ui.add_space(14.0);
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.label(egui::RichText::new(&self.activity).size(10.0).color(MUTED));
             });
         });
-        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
-
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 760.0])
-            .with_min_inner_size([860.0, 620.0])
-            .with_title("ROME — SP-01 Stem Workstation"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 760.0])
+            .with_min_inner_size([600.0, 620.0]).with_title("ROME — SP-01"),
         ..Default::default()
     };
-    eframe::run_native("ROME — SP-01 Stem Workstation", options, Box::new(|cc| Ok(Box::new(RomeApp::new(cc)))))
+    eframe::run_native("ROME — SP-01", options, Box::new(|cc| Ok(Box::new(RomeApp::new(cc)))))
 }
