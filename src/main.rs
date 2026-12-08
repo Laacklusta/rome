@@ -86,6 +86,14 @@ enum SongCmd {
         stem4: PathBuf,
     },
 
+    /// Upload a song from a folder containing drums.wav, bass.wav, vocals.wav, and other.wav
+    AddFolder {
+        #[arg(short, long)]
+        port: Option<String>,
+        /// Folder containing the four stem files; folder name is used as the song title
+        folder: PathBuf,
+    },
+
     /// Remove a song from the library by catalog index
     Rm {
         #[arg(short, long)]
@@ -420,6 +428,31 @@ fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
     Ok(())
 }
 
+fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf) -> Result<()> {
+    if !folder.is_dir() {
+        bail!("song folder is not a directory: {}", folder.display());
+    }
+
+    let name = folder.file_name()
+        .and_then(|n| n.to_str())
+        .context("folder name is not valid UTF-8")?;
+    if name.len() > 23 {
+        bail!("song folder name '{}' is too long (max 23 UTF-8 bytes)", name);
+    }
+
+    let drums = folder.join("drums.wav");
+    let bass = folder.join("bass.wav");
+    let vocals = folder.join("vocals.wav");
+    let other = folder.join("other.wav");
+    for stem in [&drums, &bass, &vocals, &other] {
+        if !stem.is_file() {
+            bail!("song folder is missing required file {}", stem.display());
+        }
+    }
+
+    cmd_song_add(port, name, [&drums, &bass, &vocals, &other])
+}
+
 fn cmd_song_rm(port: Option<&str>, idx: u16) -> Result<()> {
     let mut dev = open_dev(port)?;
     dev.ping().context("ping failed")?;
@@ -447,6 +480,9 @@ fn main() -> Result<()> {
         Cmd::Song   { cmd }        => match cmd {
             SongCmd::Add { port, name, stem1, stem2, stem3, stem4 } => {
                 cmd_song_add(port.as_deref(), &name, [&stem1, &stem2, &stem3, &stem4])
+            }
+            SongCmd::AddFolder { port, folder } => {
+                cmd_song_add_folder(port.as_deref(), &folder)
             }
             SongCmd::Rm   { port, idx } => cmd_song_rm(port.as_deref(), idx),
             SongCmd::List { port }      => cmd_song_list(port.as_deref()),
