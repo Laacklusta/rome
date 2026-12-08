@@ -59,6 +59,9 @@ impl RomeApp {
         style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, BLACK);
         style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.5, BLACK);
         style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, INK);
+        style.visuals.widgets.disabled.bg_fill = egui::Color32::from_rgb(214, 210, 199);
+        style.visuals.widgets.disabled.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(92, 91, 85));
+        style.visuals.widgets.disabled.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(145, 141, 132));
         style.visuals.selection.bg_fill = RED;
         style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         style.visuals.extreme_bg_color = egui::Color32::WHITE;
@@ -251,10 +254,24 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
         ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
     }
     fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-        ui.add(egui::Button::new(egui::RichText::new(label).strong().color(BLACK))
-            .fill(egui::Color32::WHITE)
-            .stroke(egui::Stroke::new(1.0, BLACK))
-             .corner_radius(egui::CornerRadius::same(5)).min_size(egui::vec2(156.0, 46.0)))
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(156.0, 46.0), egui::Sense::hover());
+        let response = ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
+        let t = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.is_pointer_button_down_on(), 0.16);
+        let top = egui::Color32::from_rgb(255, 250, 235).lerp_to_gamma(egui::Color32::from_rgb(224, 216, 197), t);
+        let bottom = egui::Color32::from_rgb(226, 218, 199).lerp_to_gamma(egui::Color32::from_rgb(255, 248, 229), t);
+        let shadow = rect.translate(egui::vec2(0.0, 2.0));
+        ui.painter().rect_filled(shadow, egui::CornerRadius::same(7), egui::Color32::from_black_alpha(35));
+        let mut mesh = egui::epaint::Mesh::default();
+        mesh.colored_vertex(rect.left_top(), top);
+        mesh.colored_vertex(rect.right_top(), top);
+        mesh.colored_vertex(rect.right_bottom(), bottom);
+        mesh.colored_vertex(rect.left_bottom(), bottom);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+        ui.painter().rect_stroke(rect, egui::CornerRadius::same(7), egui::Stroke::new(1.2, BLACK), egui::StrokeKind::Inside);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), BLACK);
+        response
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "ADD SONG", "LIBRARY", "LOG"];
@@ -333,7 +350,7 @@ impl eframe::App for RomeApp {
                         ui.heading("FLASH");
                         Self::field(ui, "Firmware .bin", &mut self.firmware);
                         ui.horizontal(|ui| {
-                            if ui.button("Browse").clicked() { Self::browse(&mut self.firmware, false); }
+                            if Self::button(ui, "BROWSE").clicked() { Self::browse(&mut self.firmware, false); }
                             ui.checkbox(&mut self.flash_list, "List bootloader ports");
                             ui.checkbox(&mut self.flash_verbose, "Verbose");
                         });
@@ -360,7 +377,7 @@ impl eframe::App for RomeApp {
                     4 => Self::frame(ui, |ui| {
                         ui.heading("ALBUM UPLOAD");
                         Self::field(ui, "Album folder", &mut self.album);
-                        if ui.button("Browse folder").clicked() { Self::browse(&mut self.album, true); }
+                        if Self::button(ui, "BROWSE FOLDER").clicked() { Self::browse(&mut self.album, true); }
                         ui.label("Each track is a subfolder containing drums.wav, bass.wav, vocals.wav and other.wav.");
                         if Self::button(ui, "UPLOAD ALBUM").clicked() {
                             self.run(vec!["album".into(), self.album.clone()], "album upload");
@@ -398,7 +415,7 @@ impl eframe::App for RomeApp {
                         ui.separator();
                         if self.add_mode == 0 {
                         Self::field(ui, "Input audio", &mut self.split_input);
-                        if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
+                        if Self::button(ui, "CHOOSE AUDIO").clicked() { Self::browse(&mut self.split_input, false); }
                         ui.label("The song is named after the original audio file and saved automatically in your Stem Library.");
                         self.split_output = self.library_path.clone();
                         let engine_ok = PathBuf::from(&self.engine_path).join("python/python.exe").is_file();
@@ -426,12 +443,12 @@ impl eframe::App for RomeApp {
                         self.split_output = self.library_path.clone();
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Browse folder").clicked() { Self::browse(&mut self.library_path, true); }
-                            if ui.button("Use split output folder").clicked() { self.library_path = self.split_output.clone(); }
+                            if Self::button(ui, "USE SPLIT OUTPUT FOLDER").clicked() { self.library_path = self.split_output.clone(); }
                         });
                         ui.separator();
                         ui.heading("ON SP-01");
                         ui.horizontal(|ui| {
-                            if ui.button("Refresh device songs").clicked() { self.run(vec!["info".into()], "device library refresh"); }
+                            if Self::button(ui, "REFRESH DEVICE SONGS").clicked() { self.run(vec!["info".into()], "device library refresh"); }
                             ui.label("Select Remove on a track to delete it from the player.");
                         });
                         if self.device_songs.is_empty() {
@@ -489,7 +506,7 @@ impl eframe::App for RomeApp {
                                                     .min_size(egui::vec2(145.0, 32.0))).clicked() {
                                                 self.run(vec!["song".into(), "add-folder".into(), dir.display().to_string()], "Upload library song");
                                             }
-                                            if ui.button("Open song folder").clicked() {
+                                            if Self::button(ui, "OPEN SONG FOLDER").clicked() {
                                                 #[cfg(target_os = "windows")]
                                                 { let _ = Command::new("explorer").arg(&dir).spawn(); }
                                             }
@@ -502,8 +519,8 @@ impl eframe::App for RomeApp {
                     10 => Self::frame(ui, |ui| {
                         ui.heading("SYSTEM LOG");
                         ui.horizontal(|ui| {
-                            if ui.button("Clear log").clicked() { self.log.clear(); }
-                            if ui.button("Copy log").clicked() { ctx.copy_text(self.log.join("\\n")); }
+                            if Self::button(ui, "CLEAR LOG").clicked() { self.log.clear(); }
+                            if Self::button(ui, "COPY LOG").clicked() { ctx.copy_text(self.log.join("\\n")); }
                         });
                         egui::ScrollArea::vertical().max_height(520.0).stick_to_bottom(true).show(ui, |ui| {
                             for line in &self.log { ui.label(egui::RichText::new(line).monospace().size(12.0).color(INK)); }
@@ -526,7 +543,7 @@ impl eframe::App for RomeApp {
                     Self::frame(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("LAST OUTPUT").size(12.0).strong().color(INK));
-                            if ui.button("Open full log").clicked() { self.tab = 10; }
+                            if Self::button(ui, "OPEN FULL LOG").clicked() { self.tab = 10; }
                         });
                         egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
                             ui.label(egui::RichText::new(if self.last_output.is_empty() { "No command output yet.".into() } else { self.last_output.clone() }).monospace().size(12.0).color(INK));
