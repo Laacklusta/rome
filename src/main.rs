@@ -2,6 +2,7 @@ mod adpcm;
 mod disk;
 mod flash;
 mod proto;
+mod gui;
 
 use std::path::PathBuf;
 
@@ -468,6 +469,10 @@ fn cmd_song_list(port: Option<&str>) -> Result<()> {
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() -> Result<()> {
+    if std::env::args_os().len() == 1 {
+        gui::run().map_err(|e| anyhow::anyhow!("GUI error: {e}"))?;
+        return Ok(());
+    }
     let cli = Cli::parse();
 
     match cli.cmd {
