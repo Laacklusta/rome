@@ -20,6 +20,10 @@ rome flash -p /dev/ttyACM0 build/sp1_firmware.bin
 # add a song (4 stems → 8ch ADPCM)
 rome song add "my song" drums.flac vocals.flac bass.flac other.flac
 
+# add a song from a folder named after the song
+rome song add-folder "My Song"
+# My Song/{drums.wav,bass.wav,vocals.wav,other.wav}
+
 # upload album directory (track folders sorted alphabetically)
 rome album "Album Folder"
 # Album Folder/Track 01/{drums.wav,bass.wav,vocals.wav,other.wav}
