@@ -20,29 +20,58 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Rome desktop app
+      - name: Build portable Rome desktop app
         run: cargo build --release
 
-      - name: Package standalone ZIP
+      - name: Assemble portable ZIP
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item target/release/rome.exe package/Rome.exe
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $PWD 'Rome-Portable'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+
+          Copy-Item 'target/release/rome.exe' (Join-Path $root 'Rome.exe')
+
+          # User-writable folder for future preferences, logs and temporary stems.
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'data') | Out-Null
+          Set-Content -Encoding UTF8 (Join-Path $root 'data/.keep') 'Rome portable data folder.'
+
           @'
           ROME — SP-01 STEM WORKSTATION
+          PORTABLE WINDOWS BUILD
 
-          Run Rome.exe to open the desktop interface.
-          Connect your SP-01 and use the Device tab to check the connection.
+          1. Extract this entire ZIP to a folder you can write to.
+          2. Run Rome.exe.
 
-          This build includes folder-based single-song and album uploads.
-          The bundled AI stem-splitting engine is not included in this build yet.
-          '@ | Set-Content -Encoding UTF8 package/README.txt
-          Compress-Archive -Path package/* -DestinationPath Rome-Windows.zip -Force
+          No installer, registry setup, or administrator permission is required
+          for normal app operation. Keep Rome.exe and the data folder together.
 
-      - name: Upload ZIP
+          Your SP-01 firmware is not changed by launching Rome. Firmware flashing
+          is a separate, explicit operation.
+
+          IMPORTANT:
+          This build currently includes the Rome desktop app and existing stem
+          upload functions. The Stem Desktop AI engine and model are NOT bundled
+          in this build yet.
+          
+          A school-managed PC may still block this executable through SmartScreen
+          or application-control policy. This portable package does not bypass
+          those policies; ask school IT to approve it if Windows blocks it.
+          '@ | Set-Content -Encoding UTF8 (Join-Path $root 'README.txt')
+
+          $zip = Join-Path $PWD 'Rome-Windows-Portable.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -CompressionLevel Optimal
+
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Encoding ASCII (Join-Path $PWD 'Rome-Windows-Portable.zip.sha256') "$hash  Rome-Windows-Portable.zip"
+
+      - name: Upload portable ZIP and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: Rome-Windows
-          path: Rome-Windows.zip
+          name: Rome-Windows-Portable
+          path: |
+            Rome-Windows-Portable.zip
+            Rome-Windows-Portable.zip.sha256
           if-no-files-found: error
           retention-days: 14
