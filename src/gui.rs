@@ -7,8 +7,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const BODY: egui::Color32 = egui::Color32::from_rgb(232, 231, 225);
-const FACE: egui::Color32 = egui::Color32::from_rgb(246, 245, 239);
+const BODY: egui::Color32 = egui::Color32::from_rgb(48, 54, 60);
+const FACE: egui::Color32 = egui::Color32::from_rgb(246, 242, 230);
 const EDGE: egui::Color32 = egui::Color32::from_rgb(202, 201, 194);
 const INK: egui::Color32 = egui::Color32::from_rgb(25, 26, 25);
 const GREY: egui::Color32 = egui::Color32::from_rgb(120, 121, 116);
@@ -17,7 +17,7 @@ const BLACK: egui::Color32 = egui::Color32::from_rgb(15, 17, 17);
 
 struct TaskResult { command: String, output: String, success: bool }
 pub struct RomeApp {
-    port: String, tab: usize, busy: bool, receiver: Option<Receiver<TaskResult>>,
+    port: String, tab: usize, menu_open: bool, busy: bool, receiver: Option<Receiver<TaskResult>>,
     log: Vec<String>, last_output: String, status: String,
     firmware: String, flash_list: bool, flash_verbose: bool,
     album: String, song_folder: String, remove_index: String,
@@ -63,13 +63,14 @@ impl RomeApp {
         style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         style.visuals.extreme_bg_color = egui::Color32::WHITE;
         style.visuals.code_bg_color = egui::Color32::from_rgb(235, 234, 228);
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.spacing.item_spacing = egui::vec2(12.0, 12.0);
+        style.spacing.button_padding = egui::vec2(16.0, 12.0);
         style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
         style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         cc.egui_ctx.set_style(style);
         Self {
-            port: "COM7".into(), tab: 0, busy: false, receiver: None,
+            port: "COM7".into(), tab: 0, menu_open: false, busy: false, receiver: None,
             log: vec!["ROME READY".into()], last_output: String::new(),
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
@@ -253,7 +254,7 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
         ui.add(egui::Button::new(egui::RichText::new(label).strong().color(BLACK))
             .fill(egui::Color32::WHITE)
             .stroke(egui::Stroke::new(1.0, BLACK))
-            .corner_radius(egui::CornerRadius::same(4)).min_size(egui::vec2(110.0, 32.0)))
+             .corner_radius(egui::CornerRadius::same(5)).min_size(egui::vec2(156.0, 46.0)))
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "ADD SONG", "LIBRARY", "LOG"];
@@ -276,6 +277,7 @@ impl eframe::App for RomeApp {
         self.poll();
         egui::TopBottomPanel::top("device_header").frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::symmetric(16, 10))).show(ctx, |ui| {
             ui.horizontal(|ui| {
+                if Self::button(ui, "☰").clicked() { self.menu_open = !self.menu_open; }
                 ui.label(egui::RichText::new("R").size(22.0).strong().color(RED));
                 ui.label(egui::RichText::new("ROME").size(15.0).strong());
                 ui.separator();
@@ -295,9 +297,20 @@ impl eframe::App for RomeApp {
                 });
             });
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BODY).inner_margin(egui::Margin::same(14))).show(ctx, |ui| {
-            self.tabs(ui);
-            ui.add_space(12.0);
+        if self.menu_open {
+            egui::SidePanel::left("main_navigation").resizable(false).exact_width(236.0)
+                .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same(16)))
+                .show(ctx, |ui| {
+                    ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
+                    for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE INFO",2),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS",11)] {
+                        if ui.add_sized([ui.available_width(), 48.0], egui::Button::new(egui::RichText::new(label).strong().color(BLACK)).fill(egui::Color32::WHITE).stroke(egui::Stroke::new(1.0, BLACK))).clicked() {
+                            self.tab = destination;
+                            self.menu_open = false;
+                        }
+                    }
+                });
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BODY).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 match self.tab {
                     0 => Self::frame(ui, |ui| {
