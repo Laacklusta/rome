@@ -380,6 +380,9 @@ impl eframe::App for RomeApp {
                         if Self::button(ui, "ADD SONG").clicked() { self.run_splitter(); }
                     }),
                     9 => Self::frame(ui, |ui| {
+                        if self.device_songs.is_empty() && self.last_output.is_empty() && !self.busy {
+                            self.run(vec!["info".into()], "device library refresh");
+                        }
                         ui.heading("STEM LIBRARY");
                         Self::field(ui, "Library folder", &mut self.library_path);
                         self.split_output = self.library_path.clone();
