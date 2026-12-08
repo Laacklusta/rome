@@ -53,7 +53,7 @@ impl RomeApp {
             log: vec!["ROME READY".into()], last_output: String::new(),
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
-            remove_index: "0".into(), split_input: String::new(), split_output: String::new(),
+            remove_index: "0".into(), split_input: String::new(), split_output: "Stem Library".into(),
             engine_path: "engine".into(), library_path: "Stem Library".into(), device_songs: Vec::new(),
         }
     }
@@ -360,6 +360,7 @@ impl eframe::App for RomeApp {
                     9 => Self::frame(ui, |ui| {
                         ui.heading("STEM LIBRARY");
                         Self::field(ui, "Library folder", &mut self.library_path);
+                        self.split_output = self.library_path.clone();
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Browse folder").clicked() { Self::browse(&mut self.library_path, true); }
                             if ui.button("Use split output folder").clicked() { self.library_path = self.split_output.clone(); }
