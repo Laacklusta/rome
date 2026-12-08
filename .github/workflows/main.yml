@@ -101,19 +101,11 @@ jobs:
           those policies; ask school IT to approve it if Windows blocks it.
           '@ | Set-Content -Encoding UTF8 (Join-Path $root 'README.txt')
 
-          $zip = Join-Path $PWD 'Rome-Windows-Portable.zip'
-          if (Test-Path $zip) { Remove-Item $zip -Force }
-          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -CompressionLevel Optimal
 
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Encoding ASCII (Join-Path $PWD 'Rome-Windows-Portable.zip.sha256') "$hash  Rome-Windows-Portable.zip"
-
-      - name: Upload portable ZIP and checksum
+      - name: Upload portable app (single ZIP on download)
         uses: actions/upload-artifact@v4
         with:
           name: Rome-Windows-Portable
-          path: |
-            Rome-Windows-Portable.zip
-            Rome-Windows-Portable.zip.sha256
+          path: Rome-Portable/
           if-no-files-found: error
           retention-days: 14
