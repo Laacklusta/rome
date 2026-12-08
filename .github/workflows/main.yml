@@ -20,13 +20,29 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Rome
+      - name: Build Rome desktop app
         run: cargo build --release --locked
 
-      - name: Upload executable
+      - name: Package standalone ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item target/release/rome.exe package/Rome.exe
+          @'
+          ROME — SP-01 STEM WORKSTATION
+
+          Run Rome.exe to open the desktop interface.
+          Connect your SP-01 and use the Device tab to check the connection.
+
+          This build includes folder-based single-song and album uploads.
+          The bundled AI stem-splitting engine is not included in this build yet.
+          '@ | Set-Content -Encoding UTF8 package/README.txt
+          Compress-Archive -Path package/* -DestinationPath Rome-Windows.zip -Force
+
+      - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
           name: Rome-Windows
-          path: target/release/rome.exe
+          path: Rome-Windows.zip
           if-no-files-found: error
           retention-days: 14
