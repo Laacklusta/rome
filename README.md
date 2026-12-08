@@ -63,3 +63,22 @@ requires libusb (`pacman -S libusb` / `brew install libusb`).
 ## license
 
 MIT
+
+## AI stem splitter (Windows portable build)
+
+Rome's AI SPLIT tab uses the bundled Python engine at `engine/` and writes
+four stems: drums, bass, vocals, and other. The Windows Actions workflow can
+retrieve the engine from the private `Laacklusta/stem-engine` repository.
+
+To enable it:
+
+1. Create a GitHub Release in `Laacklusta/stem-engine` and attach the archive
+   as an asset named exactly `engine.zip`.
+2. In `Laacklusta/rome`, add an Actions repository secret named
+   `STEM_ENGINE_TOKEN`. Its token must have read access to the private
+   `stem-engine` repository.
+3. Run the **Build Rome for Windows** workflow. The resulting portable ZIP
+   includes the engine under `engine/`.
+
+Without the secret or release asset, Rome still builds, but AI splitting is
+not included. Keep the token private; never commit it to the repository.
