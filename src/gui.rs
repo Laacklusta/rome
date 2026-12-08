@@ -56,7 +56,6 @@ impl RomeApp {
         style.visuals.widgets.active.bg_fill = RED;
         style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, INK);
-        style.visuals.widgets.disabled.fg_stroke = egui::Stroke::new(1.0, GREY);
         style.visuals.selection.bg_fill = RED;
         style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         style.visuals.extreme_bg_color = egui::Color32::WHITE;
