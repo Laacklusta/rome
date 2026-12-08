@@ -20,6 +20,41 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Retrieve private STEM engine release asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.STEM_ENGINE_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            Write-Host 'STEM_ENGINE_TOKEN is not configured; building Rome without the AI engine.'
+            exit 0
+          }
+          $download = Join-Path $env:RUNNER_TEMP 'stem-engine-download'
+          New-Item -ItemType Directory -Force -Path $download | Out-Null
+          gh release download --repo Laacklusta/stem-engine --pattern 'engine.zip' --dir $download
+          $archive = Join-Path $download 'engine.zip'
+          if (!(Test-Path $archive)) { throw 'Private release did not contain engine.zip' }
+          $extract = Join-Path $download 'extracted'
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $engine = Join-Path $extract 'resources/engine'
+          if (!(Test-Path (Join-Path $engine 'python/python.exe'))) {
+            $engine = $extract
+          }
+          if (!(Test-Path (Join-Path $engine 'python/python.exe'))) {
+            throw 'engine.zip layout not recognized: expected resources/engine/python/python.exe or python/python.exe'
+          }
+          $target = Join-Path $PWD 'engine'
+          if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+          Copy-Item $engine $target -Recurse
+          if (!(Test-Path (Join-Path $target 'python/Lib/site-packages/stem_engine'))) {
+            throw 'stem_engine Python package was not found in engine.zip'
+          }
+          if (!(Test-Path (Join-Path $target 'models/hub/checkpoints/955717e8-8726e21a.th'))) {
+            Write-Warning 'Expected htdemucs checkpoint path was not found; the GUI may report the engine incomplete.'
+          }
+          Write-Host 'Private STEM engine installed into ./engine'
+
       - name: Build portable Rome desktop app
         run: cargo build --release
 
@@ -31,6 +66,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
 
           Copy-Item 'target/release/rome.exe' (Join-Path $root 'Rome.exe')
+
+          # Bundle the AI engine when the private release asset was available.
+          $engineBundled = Test-Path (Join-Path $PWD 'engine/python/python.exe')
+          if ($engineBundled) {
+            Copy-Item 'engine' (Join-Path $root 'engine') -Recurse
+          }
 
           # User-writable folder for future preferences, logs and temporary stems.
           New-Item -ItemType Directory -Force -Path (Join-Path $root 'data') | Out-Null
@@ -49,10 +90,11 @@ jobs:
           Your SP-01 firmware is not changed by launching Rome. Firmware flashing
           is a separate, explicit operation.
 
-          IMPORTANT:
-          This build currently includes the Rome desktop app and existing stem
-          upload functions. The Stem Desktop AI engine and model are NOT bundled
-          in this build yet.
+          AI STEM SPLITTING:
+          The original Stem engine is bundled when the private engine release is
+          available to the build. Open AI SPLIT and choose an audio file/output
+          folder. If no engine is bundled, add the private release asset and
+          configure the STEM_ENGINE_TOKEN Actions secret.
           
           A school-managed PC may still block this executable through SmartScreen
           or application-control policy. This portable package does not bypass
