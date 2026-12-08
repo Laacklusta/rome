@@ -17,7 +17,7 @@ const BLACK: egui::Color32 = egui::Color32::from_rgb(15, 17, 17);
 
 struct TaskResult { command: String, output: String, success: bool }
 pub struct RomeApp {
-    port: String, tab: usize, menu_open: bool, busy: bool, receiver: Option<Receiver<TaskResult>>,
+    port: String, tab: usize, menu_open: bool, add_mode: usize, busy: bool, receiver: Option<Receiver<TaskResult>>,
     log: Vec<String>, last_output: String, status: String,
     firmware: String, flash_list: bool, flash_verbose: bool,
     album: String, song_folder: String, remove_index: String,
@@ -70,7 +70,7 @@ impl RomeApp {
         style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         cc.egui_ctx.set_style(style);
         Self {
-            port: "COM7".into(), tab: 0, menu_open: false, busy: false, receiver: None,
+            port: "COM7".into(), tab: 0, menu_open: false, add_mode: 0, busy: false, receiver: None,
             log: vec!["ROME READY".into()], last_output: String::new(),
             status: "OFFLINE".into(), firmware: String::new(), flash_list: false,
             flash_verbose: false, album: String::new(), song_folder: String::new(),
@@ -389,19 +389,33 @@ impl eframe::App for RomeApp {
                     }),
                     8 => Self::frame(ui, |ui| {
                         ui.heading("ADD SONG");
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, mode) in [("AI SPLIT AUDIO",0),("IMPORT TRACK FOLDER",1),("IMPORT ALBUM",2)] {
+                                let selected = self.add_mode == mode;
+                                if ui.add_sized([180.0, 44.0], egui::Button::new(egui::RichText::new(label).strong().color(BLACK)).fill(egui::Color32::WHITE).stroke(egui::Stroke::new(if selected { 2.0 } else { 1.0 }, BLACK))).clicked() { self.add_mode = mode; }
+                            }
+                        });
+                        ui.separator();
+                        if self.add_mode == 0 {
                         Self::field(ui, "Input audio", &mut self.split_input);
                         if ui.button("Choose audio").clicked() { Self::browse(&mut self.split_input, false); }
                         ui.label("The song is named after the original audio file and saved automatically in your Stem Library.");
-                        Self::field(ui, "Library folder", &mut self.split_output);
-                        if ui.button("Choose library folder").clicked() { Self::browse(&mut self.split_output, true); }
+                        self.split_output = self.library_path.clone();
                         let engine_ok = PathBuf::from(&self.engine_path).join("python/python.exe").is_file();
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("ENGINE").strong().color(INK));
-                            ui.colored_label(if engine_ok { egui::Color32::from_rgb(42, 145, 86) } else { RED },
-                                if engine_ok { format!("Found: {}", self.engine_path) } else { "Not found beside the app. Keep the engine folder next to Rome.exe.".into() });
-                        });
+                        ui.colored_label(if engine_ok { egui::Color32::from_rgb(42, 145, 86) } else { RED }, if engine_ok { "AI engine ready" } else { "AI engine not found — check Settings" });
                         ui.label("Splits locally into drums.wav, bass.wav, vocals.wav and other.wav.");
-                        if Self::button(ui, "ADD SONG").clicked() { self.run_splitter(); }
+                        if Self::button(ui, "ADD SONG").clicked() { self.split_output = self.library_path.clone(); self.run_splitter(); }
+                        } else if self.add_mode == 1 {
+                            Self::field(ui, "Track folder", &mut self.song_folder);
+                            if Self::button(ui, "BROWSE FOLDER").clicked() { Self::browse(&mut self.song_folder, true); }
+                            ui.label("Choose a folder containing drums.wav, bass.wav, vocals.wav and other.wav.");
+                            if Self::button(ui, "IMPORT TRACK").clicked() { self.run(vec!["song".into(), "add-folder".into(), self.song_folder.clone()], "song add-folder"); }
+                        } else {
+                            Self::field(ui, "Album folder", &mut self.album);
+                            if Self::button(ui, "BROWSE FOLDER").clicked() { Self::browse(&mut self.album, true); }
+                            ui.label("Each track should be a subfolder containing its stem WAV files.");
+                            if Self::button(ui, "IMPORT ALBUM").clicked() { self.run(vec!["album".into(), self.album.clone()], "album upload"); }
+                        }
                     }),
                     9 => Self::frame(ui, |ui| {
                         if self.device_songs.is_empty() && self.last_output.is_empty() && !self.busy {
