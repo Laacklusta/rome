@@ -250,13 +250,16 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
     fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
         ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
     }
-    fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(156.0, 46.0), egui::Sense::click());
-        let t = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.is_pointer_button_down_on(), 0.16);
-        let top = egui::Color32::from_rgb(255, 250, 235).lerp_to_gamma(egui::Color32::from_rgb(224, 216, 197), t);
-        let bottom = egui::Color32::from_rgb(226, 218, 199).lerp_to_gamma(egui::Color32::from_rgb(255, 248, 229), t);
-        let shadow = rect.translate(egui::vec2(0.0, 2.0));
-        ui.painter().rect_filled(shadow, egui::CornerRadius::same(7), egui::Color32::from_black_alpha(35));
+    fn button_enabled(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(156.0, 46.0),
+            if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+        let t = ui.ctx().animate_bool_with_time(response.id,
+            enabled && (response.hovered() || response.is_pointer_button_down_on()), 0.16);
+        let base_top = if enabled { egui::Color32::from_rgb(255, 250, 235) } else { egui::Color32::from_rgb(214, 212, 205) };
+        let base_bottom = if enabled { egui::Color32::from_rgb(226, 218, 199) } else { egui::Color32::from_rgb(194, 192, 185) };
+        let top = base_top.lerp_to_gamma(egui::Color32::from_rgb(224, 216, 197), t);
+        let bottom = base_bottom.lerp_to_gamma(egui::Color32::from_rgb(255, 248, 229), t);
+        ui.painter().rect_filled(rect.translate(egui::vec2(0.0, 2.0)), egui::CornerRadius::same(7), egui::Color32::from_black_alpha(if enabled { 35 } else { 12 }));
         let mut mesh = egui::epaint::Mesh::default();
         mesh.colored_vertex(rect.left_top(), top);
         mesh.colored_vertex(rect.right_top(), top);
@@ -266,8 +269,14 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
         mesh.add_triangle(0, 2, 3);
         ui.painter().add(egui::Shape::mesh(mesh));
         ui.painter().rect_stroke(rect, egui::CornerRadius::same(7), egui::Stroke::new(1.2, BLACK), egui::StrokeKind::Inside);
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), BLACK);
+        let font_size = (14.0_f32).min(210.0 / label.chars().count().max(1) as f32).max(9.5);
+        let color = if enabled { BLACK } else { egui::Color32::from_rgb(90, 90, 86) };
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label,
+            egui::FontId::proportional(font_size), color);
         response
+    }
+    fn button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+        Self::button_enabled(ui, label, true)
     }
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let names = ["HOME", "FLASH", "INFO", "FORMAT", "ALBUM", "ADD FOLDER", "REMOVE", "DEVICE LIST", "ADD SONG", "LIBRARY", "LOG"];
@@ -310,15 +319,18 @@ impl eframe::App for RomeApp {
                 });
             });
         });
-        if self.menu_open {
-            egui::SidePanel::left("main_navigation").resizable(false).exact_width(236.0)
-                .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same(16)))
+        let menu_progress = ctx.animate_bool_with_time(egui::Id::new("navigation_slide_progress"), self.menu_open, 0.24);
+        if menu_progress > 0.01 {
+            egui::SidePanel::left("main_navigation").resizable(false).exact_width(236.0 * menu_progress)
+                .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same(16.0 * menu_progress)))
                 .show(ctx, |ui| {
-                    ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
-                    for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE INFO",2),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS",11)] {
-                        if Self::button(ui, label).clicked() {
-                            self.tab = destination;
-                            self.menu_open = false;
+                    if menu_progress > 0.82 {
+                        ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
+                        for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE INFO",2),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS",11)] {
+                            if Self::button(ui, label).clicked() {
+                                self.tab = destination;
+                                self.menu_open = false;
+                            }
                         }
                     }
                 });
@@ -382,7 +394,7 @@ impl eframe::App for RomeApp {
                     5 => Self::frame(ui, |ui| {
                         ui.heading("ADD TRACK FROM FOLDER");
                         Self::field(ui, "Track folder", &mut self.song_folder);
-                        if ui.button("Browse folder").clicked() { Self::browse(&mut self.song_folder, true); }
+                        if Self::button(ui, "BROWSE FOLDER").clicked() { Self::browse(&mut self.song_folder, true); }
                         ui.label("Select one folder containing drums.wav, bass.wav, vocals.wav and other.wav.");
                         if Self::button(ui, "UPLOAD TRACK").clicked() {
                             self.run(vec!["song".into(), "add-folder".into(), self.song_folder.clone()], "song add-folder");
@@ -437,7 +449,7 @@ impl eframe::App for RomeApp {
                         Self::field(ui, "Library folder", &mut self.library_path);
                         self.split_output = self.library_path.clone();
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("Browse folder").clicked() { Self::browse(&mut self.library_path, true); }
+                            if Self::button(ui, "BROWSE FOLDER").clicked() { Self::browse(&mut self.library_path, true); }
                             if Self::button(ui, "USE SPLIT OUTPUT FOLDER").clicked() { self.library_path = self.split_output.clone(); }
                         });
                         ui.separator();
@@ -494,11 +506,7 @@ impl eframe::App for RomeApp {
                                                 else if !valid_player_name { "NAME TOO LONG (23 BYTE LIMIT)" }
                                                 else if !complete { "MISSING STEMS" }
                                                 else { "PUSH TO SP-01" };
-                                            if ui.add_enabled(!already_on_player && valid_player_name && complete && !self.busy,
-                                                egui::Button::new(egui::RichText::new(label).strong().color(BLACK))
-                                                    .fill(egui::Color32::WHITE)
-                                                    .stroke(egui::Stroke::new(1.0, BLACK))
-                                                    .min_size(egui::vec2(145.0, 32.0))).clicked() {
+                                            if Self::button_enabled(ui, label, !already_on_player && valid_player_name && complete && !self.busy).clicked() {
                                                 self.run(vec!["song".into(), "add-folder".into(), dir.display().to_string()], "Upload library song");
                                             }
                                             if Self::button(ui, "OPEN SONG FOLDER").clicked() {
