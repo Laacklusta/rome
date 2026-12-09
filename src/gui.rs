@@ -334,7 +334,7 @@ impl eframe::App for RomeApp {
         let menu_progress = ctx.animate_bool_with_time(egui::Id::new("navigation_slide_progress"), self.menu_open, 0.24);
         if menu_progress > 0.01 {
             egui::SidePanel::left("main_navigation").resizable(false).exact_width(236.0 * menu_progress)
-                .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same(16.0 * menu_progress)))
+                .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same((16.0 * menu_progress).round() as i8)))
                 .show(ctx, |ui| {
                     if menu_progress > 0.82 {
                         ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
