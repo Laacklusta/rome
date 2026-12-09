@@ -248,7 +248,15 @@ print(json.dumps({"event":"result","stems":result["stems"],"model":result["model
             .corner_radius(egui::CornerRadius::same(7)).inner_margin(12.0).show(ui, add).inner
     }
     fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
-        ui.horizontal(|ui| { ui.add_sized([150.0, 28.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0))); ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width())); });
+        ui.horizontal(|ui| {
+            ui.add_sized([150.0, 32.0], egui::Label::new(egui::RichText::new(label).color(INK).strong().size(13.0)));
+            egui::Frame::new().fill(egui::Color32::from_rgb(255, 250, 235))
+                .stroke(egui::Stroke::new(1.2, BLACK)).corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                    ui.add_sized([ui.available_width(), 24.0], egui::TextEdit::singleline(value)
+                        .frame(false).desired_width(ui.available_width()));
+                });
+        });
     }
     fn button_enabled(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(156.0, 46.0),
@@ -308,13 +316,17 @@ impl eframe::App for RomeApp {
                     ui.label(egui::RichText::new(&self.status).size(12.0).strong().color(if self.status == "ERROR" { RED } else { GREY }));
                     ui.label(egui::RichText::new("PORT").strong().color(INK));
                     let ports = serialport::available_ports().unwrap_or_default().into_iter().map(|p| p.port_name).collect::<Vec<_>>();
-                    egui::ComboBox::from_id_salt("serial_port_picker")
-                        .selected_text(if self.port.is_empty() { "Select COM port" } else { &self.port })
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            for name in &ports {
-                                ui.selectable_value(&mut self.port, name.clone(), name);
-                            }
+                    egui::Frame::new().fill(egui::Color32::from_rgb(255, 250, 235))
+                        .stroke(egui::Stroke::new(1.2, BLACK)).corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                            egui::ComboBox::from_id_salt("serial_port_picker")
+                                .selected_text(if self.port.is_empty() { "Select COM port" } else { &self.port })
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    for name in &ports {
+                                        ui.selectable_value(&mut self.port, name.clone(), name);
+                                    }
+                                });
                         });
                 });
             });
@@ -326,7 +338,7 @@ impl eframe::App for RomeApp {
                 .show(ctx, |ui| {
                     if menu_progress > 0.82 {
                         ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
-                        for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE INFO",2),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS",11)] {
+                        for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("SYSTEM LOG / DEVICE INFO",10),("FLASH",1),("FORMAT",3),("SYSTEM LOG",10),("SETTINGS / LIBRARY",9)] {
                             if Self::button(ui, label).clicked() {
                                 self.tab = destination;
                                 self.menu_open = false;
@@ -345,7 +357,7 @@ impl eframe::App for RomeApp {
                         ui.horizontal_wrapped(|ui| {
                             if Self::button(ui, "ADD SONG").clicked() { self.tab = 8; }
                             if Self::button(ui, "SONG LIBRARY").clicked() { self.tab = 9; }
-                            if Self::button(ui, "DEVICE INFO").clicked() { self.tab = 2; }
+                            if Self::button(ui, "SYSTEM LOG / DEVICE INFO").clicked() { self.tab = 10; }
                         });
                         ui.horizontal_wrapped(|ui| {
                             if Self::button(ui, "FLASH").clicked() { self.tab = 1; }
@@ -374,8 +386,9 @@ impl eframe::App for RomeApp {
                         }
                     }),
                     2 => Self::frame(ui, |ui| {
-                        ui.heading("DEVICE INFO");
-                        if Self::button(ui, "READ DEVICE").clicked() { self.run(vec!["info".into()], "info"); }
+                        ui.heading("SYSTEM LOG");
+                        if Self::button(ui, "READ DEVICE / REFRESH LOG").clicked() { self.run(vec!["info".into()], "info"); }
+                        ui.label("Device information and command results are shown in the System Log.");
                     }),
                     3 => Self::frame(ui, |ui| {
                         ui.heading("FORMAT STORAGE");
@@ -445,7 +458,12 @@ impl eframe::App for RomeApp {
                         if self.device_songs.is_empty() && self.last_output.is_empty() && !self.busy {
                             self.run(vec!["info".into()], "device library refresh");
                         }
-                        ui.heading("STEM LIBRARY");
+                        ui.heading("STEM LIBRARY & SETTINGS");
+                        ui.label("Folder settings and device/library status in one place.");
+                        Self::field(ui, "Engine folder", &mut self.engine_path);
+                        ui.horizontal_wrapped(|ui| {
+                            if Self::button(ui, "AUTO-DETECT ENGINE").clicked() { self.engine_path = Self::discover_engine().display().to_string(); }
+                        });
                         Self::field(ui, "Library folder", &mut self.library_path);
                         self.split_output = self.library_path.clone();
                         ui.horizontal_wrapped(|ui| {
@@ -530,14 +548,9 @@ impl eframe::App for RomeApp {
                         });
                     }),
                     11 => Self::frame(ui, |ui| {
-                        ui.heading("SETTINGS");
-                        ui.label("Stable folders used by ROME.");
+                        ui.heading("STEM LIBRARY & SETTINGS");
                         Self::field(ui, "Engine folder", &mut self.engine_path);
-                        if Self::button(ui, "AUTO-DETECT ENGINE").clicked() { self.engine_path = Self::discover_engine().display().to_string(); }
-                        ui.add_space(8.0);
                         Self::field(ui, "Library folder", &mut self.library_path);
-                        if Self::button(ui, "BROWSE LIBRARY").clicked() { Self::browse(&mut self.library_path, true); }
-                        self.split_output = self.library_path.clone();
                     }),
                     _ => Self::frame(ui, |ui| { ui.heading("ROME"); ui.label("Choose a section from the menu."); }),
                 }
