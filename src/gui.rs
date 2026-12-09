@@ -338,13 +338,15 @@ impl eframe::App for RomeApp {
             egui::SidePanel::left("main_navigation").resizable(false).exact_width(236.0 * menu_progress)
                 .frame(egui::Frame::new().fill(FACE).inner_margin(egui::Margin::same((16.0 * menu_progress).round() as i8)))
                 .show(ctx, |ui| {
-                    if menu_progress > 0.82 {
-                        ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
-                        for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE LOG",10),("FLASH",1),("FORMAT",3),("DEVICE LOG",10),("STEM LIBRARY",9)] {
-                            if Self::button(ui, label).clicked() {
-                                self.tab = destination;
-                                self.menu_open = false;
-                            }
+                    let title_progress = ctx.animate_bool_with_time(egui::Id::new("navigation_title_slide"), self.menu_open, 0.18);
+                    ui.add_space((1.0 - title_progress) * 22.0);
+                    ui.heading(egui::RichText::new("ROME MENU").strong().color(INK));
+                    for (label, destination) in [("HOME",0),("ADD SONG",8),("SONG LIBRARY",9),("DEVICE LOG",10),("FLASH",1),("FORMAT",3),("STEM LIBRARY",9)] {
+                        let item_progress = ctx.animate_bool_with_time(egui::Id::new(("navigation_item_slide", destination)), self.menu_open, 0.18);
+                        ui.add_space((1.0 - item_progress) * 28.0);
+                        if Self::button(ui, label).clicked() {
+                            self.tab = destination;
+                            self.menu_open = false;
                         }
                     }
                 });
