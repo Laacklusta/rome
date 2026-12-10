@@ -478,6 +478,41 @@ fn cmd_te_album_upload_connected(dev: &mut proto::DeviceConn, image: &PathBuf) -
     Ok(())
 }
 
+fn write_pcm16_stereo_wav(path: &PathBuf, left: &[i16], right: &[i16]) -> Result<()> {
+    use std::io::Write;
+
+    let frames = left.len().max(right.len());
+    if frames == 0 {
+        bail!("cannot write empty stereo WAV {}", path.display());
+    }
+    let data_size = (frames as u64) * 4u64;
+    if data_size > (u32::MAX - 36) as u64 {
+        bail!("normalized stem is too large for RIFF/WAVE: {}", path.display());
+    }
+    let data_size = data_size as u32;
+    let mut writer = std::io::BufWriter::new(
+        std::fs::File::create(path).with_context(|| format!("create normalized WAV {}", path.display()))?
+    );
+    writer.write_all(b"RIFF")?;
+    writer.write_all(&(36u32 + data_size).to_le_bytes())?;
+    writer.write_all(b"WAVEfmt ")?;
+    writer.write_all(&16u32.to_le_bytes())?;
+    writer.write_all(&1u16.to_le_bytes())?;
+    writer.write_all(&2u16.to_le_bytes())?;
+    writer.write_all(&48_000u32.to_le_bytes())?;
+    writer.write_all(&192_000u32.to_le_bytes())?;
+    writer.write_all(&4u16.to_le_bytes())?;
+    writer.write_all(&16u16.to_le_bytes())?;
+    writer.write_all(b"data")?;
+    writer.write_all(&data_size.to_le_bytes())?;
+    for frame in 0..frames {
+        writer.write_all(&left.get(frame).copied().unwrap_or(0).to_le_bytes())?;
+        writer.write_all(&right.get(frame).copied().unwrap_or(0).to_le_bytes())?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
 fn cmd_te_album_folder(
     port: Option<&str>,
     folder: &PathBuf,
@@ -488,6 +523,7 @@ fn cmd_te_album_folder(
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    const STEM_NAMES: [&str; 4] = ["drums.wav", "bass.wav", "vocals.wav", "other.wav"];
     let tracks = te_album_folder::discover_tracks(folder, artist, bpm)?;
     let title = album_title.map(str::to_owned).unwrap_or_else(|| {
         folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "Album".to_owned())
@@ -504,16 +540,49 @@ fn cmd_te_album_folder(
         bail!("stock TE folder packer not found at {}; build/package te_album_pack_stems or pass --packer", packer.display());
     }
 
-    /* Negotiate before expensive album encoding: Marisko/SP1F firmware should
-     * reject this capability command and must not be sent stock-TE data. */
+    /* Negotiate before decoding/encoding: Marisko/SP1F firmware must reject this
+     * capability request before any album data or storage-mode operation. */
     let mut dev = open_dev(port)?;
     dev.te_album_capabilities()
         .context("device does not advertise Stemware stock-TE fast album protocol")?;
 
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
         .unwrap_or_default().as_nanos();
-    let image = std::env::temp_dir().join(format!("rome-stock-te-{stamp}.tealbum"));
-    let mut command = te_album_folder::build_packer_command(&packer, &image, &title, &tracks);
+    let temp_root = std::env::temp_dir().join(format!("rome-stock-te-{stamp}"));
+    let source_dir = temp_root.join("normalized-stems");
+    let image = temp_root.join("album.tealbum");
+    std::fs::create_dir_all(&source_dir)
+        .with_context(|| format!("create temporary album workspace {}", source_dir.display()))?;
+
+    /* Decode each source stem through Rome's existing Symphonia loader and
+     * resample to 48 kHz. Only one stereo stem's PCM vectors are resident at a
+     * time; the C packer then reads normalized files frame-by-frame. */
+    let normalized_result: Result<Vec<te_album_folder::TrackInput>> = (|| {
+        let mut normalized_tracks = Vec::with_capacity(tracks.len());
+        for (index, track) in tracks.iter().enumerate() {
+            let track_dir = source_dir.join(format!("track-{index:02}"));
+            std::fs::create_dir_all(&track_dir)?;
+            let stems = std::array::from_fn(|stem| track_dir.join(STEM_NAMES[stem]));
+            for stem in 0..4 {
+                let (left, right) = load_audio_stereo(&track.stems[stem])
+                    .with_context(|| format!("decode/resample {}", track.stems[stem].display()))?;
+                write_pcm16_stereo_wav(&stems[stem], &left, &right)?;
+            }
+            let mut normalized = track.clone();
+            normalized.stems = stems;
+            normalized_tracks.push(normalized);
+        }
+        Ok(normalized_tracks)
+    })();
+    let normalized_tracks = match normalized_result {
+        Ok(tracks) => tracks,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&temp_root);
+            return Err(error).context("normalize album stems to 48 kHz PCM16");
+        }
+    };
+
+    let mut command = te_album_folder::build_packer_command(&packer, &image, &title, &normalized_tracks);
     let output = command.output().with_context(|| format!("run stock TE packer {}", packer.display()))?;
     if !output.stdout.is_empty() {
         eprint!("{}", String::from_utf8_lossy(&output.stdout));
@@ -521,8 +590,10 @@ fn cmd_te_album_folder(
     if !output.stderr.is_empty() {
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
     }
+    let _ = std::fs::remove_dir_all(&source_dir);
     if !output.status.success() {
         let _ = std::fs::remove_file(&image);
+        let _ = std::fs::remove_dir_all(&temp_root);
         bail!("stock TE album packer failed with status {}", output.status);
     }
 
@@ -531,6 +602,7 @@ fn cmd_te_album_folder(
         if let Err(cleanup) = std::fs::remove_file(&image) {
             eprintln!("rome: warning: could not remove temporary album image {}: {cleanup}", image.display());
         }
+        let _ = std::fs::remove_dir_all(&temp_root);
     } else {
         eprintln!("rome: retaining packed album image for retry: {}", image.display());
     }
