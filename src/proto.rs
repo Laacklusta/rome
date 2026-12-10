@@ -14,6 +14,11 @@ pub const CMD_SONG_COMMIT: u8     = 0x06;
 pub const CMD_SONG_REMOVE: u8     = 0x07;
 pub const CMD_CATALOG_READ: u8    = 0x08;
 pub const CMD_SONG_MULTIBLOCK: u8 = 0x09;
+pub const CMD_TE_ALBUM_CAPABILITIES: u8 = 0x1F;
+pub const CMD_TE_ALBUM_BEGIN: u8 = 0x20;
+pub const CMD_TE_ALBUM_BATCH: u8 = 0x21;
+pub const CMD_TE_ALBUM_COMMIT: u8 = 0x22;
+pub const CMD_TE_ALBUM_ABORT: u8 = 0x23;
 
 const STATUS_OK: u8  = 0x00;
 const STATUS_ERR: u8 = 0xFF;
@@ -300,6 +305,74 @@ impl DeviceConn {
 
     pub fn song_commit(&mut self) -> Result<()> {
         self.cmd(CMD_SONG_COMMIT, &[])?;
+        Ok(())
+    }
+
+    /// Negotiate the experimental Stemware stock-TE fast album protocol.
+    /// This deliberately rejects Marisko/SP1F firmware that lacks the capability.
+    pub fn te_album_capabilities(&mut self) -> Result<()> {
+        let data = self.cmd(CMD_TE_ALBUM_CAPABILITIES, &[])?;
+        if data.len() != 8 {
+            bail!("TE album capabilities: expected 8 bytes, got {}", data.len());
+        }
+        let version = data[0];
+        let max_batch = u16::from_le_bytes([data[1], data[2]]);
+        let block_size = u16::from_le_bytes([data[3], data[4]]);
+        let sector_size = u16::from_le_bytes([data[5], data[6]]);
+        let flags = data[7];
+        if version != 1 || max_batch != 96 || block_size != 512 ||
+           sector_size != 8192 || flags & 0x03 != 0x03 {
+            bail!("incompatible TE album protocol capabilities: version={version}, batch={max_batch}, block={block_size}, sector={sector_size}, flags=0x{flags:02X}");
+        }
+        Ok(())
+    }
+
+    pub fn te_album_begin(&mut self, total_sectors: u32) -> Result<()> {
+        self.set_timeout(Duration::from_secs(30));
+        let result = self.cmd(CMD_TE_ALBUM_BEGIN, &total_sectors.to_le_bytes()).map(|_| ());
+        self.set_timeout(Duration::from_secs(10));
+        result.context("begin stock TE album transfer")
+    }
+
+    /// Send one CRC32-protected batch of sequential 512-byte blocks.
+    pub fn te_album_batch(&mut self, count: u16, crc32: u32, data: &[u8]) -> Result<()> {
+        if count == 0 || count > 96 || data.len() != count as usize * 512 {
+            bail!("invalid TE album batch: count={count}, data bytes={}", data.len());
+        }
+        let mut frame = Vec::with_capacity(11 + data.len());
+        frame.push(CMD_TE_ALBUM_BATCH);
+        frame.extend_from_slice(&6u32.to_le_bytes());
+        frame.extend_from_slice(&count.to_le_bytes());
+        frame.extend_from_slice(&crc32.to_le_bytes());
+        frame.extend_from_slice(data);
+        self.set_timeout(Duration::from_secs(30));
+        let result = (|| {
+            self.write_all(&frame).context("write TE album batch")?;
+            self.recv().context("TE album batch ACK")?;
+            Ok(())
+        })();
+        self.set_timeout(Duration::from_secs(10));
+        result
+    }
+
+    /// Publish the 8192-byte metadata/root sector after the data extent.
+    pub fn te_album_commit(&mut self, metadata: &[u8; 8192]) -> Result<()> {
+        let mut frame = Vec::with_capacity(5 + metadata.len());
+        frame.push(CMD_TE_ALBUM_COMMIT);
+        frame.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+        frame.extend_from_slice(metadata);
+        self.set_timeout(Duration::from_secs(30));
+        let result = (|| {
+            self.write_all(&frame).context("write TE album metadata")?;
+            self.recv().context("TE album commit ACK")?;
+            Ok(())
+        })();
+        self.set_timeout(Duration::from_secs(10));
+        result
+    }
+
+    pub fn te_album_abort(&mut self) -> Result<()> {
+        self.cmd(CMD_TE_ALBUM_ABORT, &[])?;
         Ok(())
     }
 
