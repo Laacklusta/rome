@@ -71,11 +71,16 @@ jobs:
           repository: Laacklusta/Stemware
           path: stemware-src
 
-      - name: Build stock TE four-stem packer
+      - name: Build optional stock TE four-stem packer
         shell: pwsh
         run: |
           cmake -S stemware-src -B stemware-src/build -DBUILD_TESTING=OFF -DSTEMWARE_BUILD_HOST_TOOLS=ON
-          cmake --build stemware-src/build --config Release --target te_album_pack_stems
+          $target = Join-Path $PWD 'stemware-src/build/te_album_pack_stems.vcxproj'
+          if (Test-Path $target) {
+            cmake --build stemware-src/build --config Release --target te_album_pack_stems
+          } else {
+            Write-Warning 'The checked-out Stemware CMake project does not define te_album_pack_stems; packaging Rome without this optional experimental helper.'
+          }
 
       - name: Assemble portable ZIP
         shell: pwsh
@@ -86,8 +91,11 @@ jobs:
 
           Copy-Item 'target/release/rome.exe' (Join-Path $root 'Rome.exe')
           $packer = Join-Path $PWD 'stemware-src/build/Release/te_album_pack_stems.exe'
-          if (!(Test-Path $packer)) { throw 'Stemware te_album_pack_stems.exe was not produced' }
-          Copy-Item $packer (Join-Path $root 'te_album_pack_stems.exe')
+          if (Test-Path $packer) {
+            Copy-Item $packer (Join-Path $root 'te_album_pack_stems.exe')
+          } else {
+            Write-Warning 'Optional te_album_pack_stems.exe is unavailable. Standard rome album uploads remain available; te-album-folder requires a separately built helper.'
+          }
 
           # Bundle the AI engine when the private release asset was available.
           $engineBundled = Test-Path (Join-Path $PWD 'engine/python/python.exe')
@@ -107,9 +115,10 @@ jobs:
           2. Run Rome.exe.
           3. For experimental stock-TE fast album transfer, use the bundled CLI packer via:
              Rome.exe te-album-folder "Album Folder" --artist "Artist" --bpm 80 -p COM7
-             Each track subfolder must contain drums.wav, bass.wav, vocals.wav and other.wav
-             as PCM16 stereo 48 kHz. This requires compatible Stemware firmware; it does not
-             work with the current Marisko SP1F upload protocol.
+             This experimental path requires the optional te_album_pack_stems.exe helper
+             to be bundled or supplied with --packer. For normal album uploads, use:
+             Rome.exe album "Album Folder"
+             Each track subfolder contains the four stem files; per-track bpm.txt is optional.
 
           No installer, registry setup, or administrator permission is required
           for normal app operation. Keep Rome.exe and the data folder together.
