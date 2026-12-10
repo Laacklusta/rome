@@ -6,7 +6,7 @@ mod te_album;
 mod te_album_folder;
 mod gui;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
