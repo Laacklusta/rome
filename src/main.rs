@@ -583,7 +583,13 @@ fn cmd_te_album_folder(
     };
 
     let mut command = te_album_folder::build_packer_command(&packer, &image, &title, &normalized_tracks);
-    let output = command.output().with_context(|| format!("run stock TE packer {}", packer.display()))?;
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&temp_root);
+            return Err(error).with_context(|| format!("run stock TE packer {}", packer.display()));
+        }
+    };
     if !output.stdout.is_empty() {
         eprint!("{}", String::from_utf8_lossy(&output.stdout));
     }
