@@ -8,6 +8,7 @@ flashes firmware over the bootloader and manages stems (songs) on the device's s
 
 - **firmware flash** — write a `.bin` to the device via the sp-1 bootloader (uart)
 - **stem upload** — encode 4 stereo stems (any format, any rate) to 8-channel ima adpcm and upload at ~390 KB/s\n- **album upload** — upload an album folder containing one subfolder per track, each with `drums.wav`, `bass.wav`, `vocals.wav`, and `other.wav`
+- **stock TE album fast upload (experimental)** — validate and transfer a prebuilt `.tealbum` image with 96-block CRC32 batches and metadata-last commit; requires Stemware firmware with the matching protocol, not Marisko SP1F v3
 - **disk management** — list / add / remove songs, format, read disk info
 - **diagnostics** — codec bring-up, ext_csd dump, block read/decode, write probe
 
@@ -28,6 +29,12 @@ rome song add-folder "My Song"
 rome album "Album Folder"
 # Album Folder/Track 01/{drums.wav,bass.wav,vocals.wav,other.wav}
 # Album Folder/Track 02/{drums.wav,bass.wav,vocals.wav,other.wav}
+
+# experimental stock TE image path (requires compatible Stemware firmware)
+# Build a raw album image with the te_album_pack host tool from Laacklusta/Stemware:
+te_album_pack album.tealbum "Album Title" "Track 01" "Artist" 120 "Track01-8ch.wav" "Track 02" "Artist" 98 "Track02-8ch.wav"
+# Upload the prebuilt image over Stemware's fast USB protocol:
+rome te-album -p COM7 album.tealbum
 
 # list / remove / format
 rome song list
