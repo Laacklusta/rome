@@ -105,6 +105,9 @@ enum SongCmd {
 
         /// Song name (max 23 chars)
         name: String,
+        /// Track tempo in BPM (20–300); stored on-device for beat-synced looping
+        #[arg(long, value_parser = clap::value_parser!(u16).range(20..=300))]
+        bpm: Option<u16>,
 
         /// Stem 1 WAV (e.g. drums) — 48 kHz, 16-bit, stereo
         stem1: PathBuf,
@@ -125,6 +128,9 @@ enum SongCmd {
         port: Option<String>,
         /// Folder containing the four stem files; folder name is used as the song title
         folder: PathBuf,
+        /// Track tempo in BPM (20–300); stored on-device for beat-synced looping
+        #[arg(long, value_parser = clap::value_parser!(u16).range(20..=300))]
+        bpm: Option<u16>,
     },
 
     /// Remove a song from the library by catalog index
@@ -335,7 +341,13 @@ fn cmd_song_add(
     port: Option<&str>,
     name: &str,
     stems: [&PathBuf; 4],
+    bpm: Option<u16>,
 ) -> Result<()> {
+    if let Some(value) = bpm {
+        if !(20..=300).contains(&value) {
+            bail!("BPM must be between 20 and 300");
+        }
+    }
     if name.len() > 23 {
         bail!("song name too long (max 23 chars)");
     }
@@ -388,8 +400,9 @@ fn cmd_song_add(
     let nb = name.as_bytes();
     name_bytes[..nb.len().min(23)].copy_from_slice(&nb[..nb.len().min(23)]);
 
-    eprintln!("rome: uploading \"{}\" ({} blocks)...", name, blocks.len());
-    let song_idx = dev.song_begin(&name_bytes, blocks.len() as u32, level_blocks.len() as u32)?;
+    eprintln!("rome: uploading \"{}\" ({} blocks, BPM {})...",
+        name, blocks.len(), bpm.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()));
+    let song_idx = dev.song_begin(&name_bytes, blocks.len() as u32, level_blocks.len() as u32, bpm)?;
 
     const BATCH: usize = 96;
     let pb = progress_bar(stream.len() as u64);
@@ -658,14 +671,14 @@ fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
         }
 
         eprintln!("rome: track {}/{} — {}", i + 1, tracks.len(), name);
-        cmd_song_add(port, name, [&drums, &bass, &vocals, &other])?;
+        cmd_song_add(port, name, [&drums, &bass, &vocals, &other], bpm)?;
     }
 
     eprintln!("rome: album upload complete");
     Ok(())
 }
 
-fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf) -> Result<()> {
+fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf, bpm: Option<u16>) -> Result<()> {
     if !folder.is_dir() {
         bail!("song folder is not a directory: {}", folder.display());
     }
@@ -721,11 +734,11 @@ fn main() -> Result<()> {
         Cmd::TeAlbumFolder { port, folder, album_title, artist, bpm, packer } => cmd_te_album_folder(port.as_deref(), &folder, album_title.as_deref(), &artist, &bpm, packer.as_deref()),
         Cmd::Album { port, folder } => cmd_album_upload(port.as_deref(), &folder),
         Cmd::Song   { cmd }        => match cmd {
-            SongCmd::Add { port, name, stem1, stem2, stem3, stem4 } => {
-                cmd_song_add(port.as_deref(), &name, [&stem1, &stem2, &stem3, &stem4])
+            SongCmd::Add { port, name, stem1, stem2, stem3, stem4, bpm } => {
+                cmd_song_add(port.as_deref(), &name, [&stem1, &stem2, &stem3, &stem4], bpm)
             }
-            SongCmd::AddFolder { port, folder } => {
-                cmd_song_add_folder(port.as_deref(), &folder)
+            SongCmd::AddFolder { port, folder, bpm } => {
+                cmd_song_add_folder(port.as_deref(), &folder, bpm)
             }
             SongCmd::Rm   { port, idx } => cmd_song_rm(port.as_deref(), idx),
             SongCmd::List { port }      => cmd_song_list(port.as_deref()),
