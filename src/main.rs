@@ -671,7 +671,7 @@ fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
         }
 
         eprintln!("rome: track {}/{} — {}", i + 1, tracks.len(), name);
-        cmd_song_add(port, name, [&drums, &bass, &vocals, &other], bpm)?;
+        cmd_song_add(port, name, [&drums, &bass, &vocals, &other], None)?;
     }
 
     eprintln!("rome: album upload complete");
