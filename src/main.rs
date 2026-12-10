@@ -532,7 +532,7 @@ fn cmd_te_album_folder(
     album_title: Option<&str>,
     artist: &str,
     bpm: &str,
-    packer_override: Option<&PathBuf>,
+    packer_override: Option<&Path>,
 ) -> Result<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -543,7 +543,7 @@ fn cmd_te_album_folder(
     });
 
     let packer = if let Some(path) = packer_override {
-        path.clone()
+        path.to_path_buf()
     } else {
         let executable = std::env::current_exe().context("locate Rome executable")?;
         let directory = executable.parent().context("Rome executable has no parent directory")?;
