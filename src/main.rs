@@ -727,3 +727,26 @@ fn main() -> Result<()> {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn writes_canonical_48khz_pcm16_stereo_wave_and_pads_short_channel() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("rome-normalized-wav-{stamp}.wav"));
+        write_pcm16_stereo_wav(&path, &[1, -2], &[3]).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 44);
+        assert_eq!(&bytes[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 48_000);
+        assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 192_000);
+        assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 8);
+        assert_eq!(&bytes[44..48], &[1, 0, 3, 0]);
+        assert_eq!(&bytes[48..52], &[254, 255, 0, 0]);
+        std::fs::remove_file(path).unwrap();
+    }
+}
