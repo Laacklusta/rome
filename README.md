@@ -31,9 +31,10 @@ rome album "Album Folder"
 # Album Folder/Track 02/{drums.wav,bass.wav,vocals.wav,other.wav}
 
 # experimental stock TE image path (requires compatible Stemware firmware)
-# Build a raw album image from a folder with one track subfolder each containing drums.wav, bass.wav, vocals.wav, other.wav:
-python tools/te_album_pack_folder.py build/te_album_pack_stems "Album Folder" album.tealbum --artist "Artist" --bpm 80
-# Track-local artist.txt and bpm.txt override the defaults; source WAVs must be PCM16 stereo 48 kHz.
+# One-step pack + fast upload from an album folder (the Windows portable ZIP bundles the packer):
+rome te-album-folder -p COM7 "Album Folder" --artist "Artist" --bpm 80
+# Track-local artist.txt and bpm.txt override defaults; source WAVs must be PCM16 stereo 48 kHz.
+# For an already-built image, the lower-level command remains available:
 # Upload the prebuilt image over Stemware's fast USB protocol:
 rome te-album -p COM7 album.tealbum
 
