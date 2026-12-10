@@ -527,8 +527,12 @@ fn cmd_te_album_folder(
     }
 
     let transfer = cmd_te_album_upload_connected(&mut dev, &image);
-    if let Err(cleanup) = std::fs::remove_file(&image) {
-        eprintln!("rome: warning: could not remove temporary album image {}: {cleanup}", image.display());
+    if transfer.is_ok() {
+        if let Err(cleanup) = std::fs::remove_file(&image) {
+            eprintln!("rome: warning: could not remove temporary album image {}: {cleanup}", image.display());
+        }
+    } else {
+        eprintln!("rome: retaining packed album image for retry: {}", image.display());
     }
     transfer
 }
