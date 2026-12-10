@@ -628,6 +628,21 @@ fn cmd_te_album_folder(
     transfer
 }
 
+fn read_optional_bpm_file(folder: &PathBuf) -> Result<Option<u16>> {
+    let path = folder.join("bpm.txt");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let value: u16 = raw.trim().parse()
+        .with_context(|| format!("{} must contain one integer BPM value", path.display()))?;
+    if !(20..=300).contains(&value) {
+        bail!("{}: BPM must be between 20 and 300", path.display());
+    }
+    Ok(Some(value))
+}
+
 fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
     if !folder.is_dir() {
         bail!("album path is not a directory: {}", folder.display());
@@ -670,8 +685,10 @@ fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
             }
         }
 
-        eprintln!("rome: track {}/{} — {}", i + 1, tracks.len(), name);
-        cmd_song_add(port, name, [&drums, &bass, &vocals, &other], None)?;
+        let bpm = read_optional_bpm_file(track_folder)?;
+        eprintln!("rome: track {}/{} — {} (BPM {})", i + 1, tracks.len(), name,
+            bpm.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()));
+        cmd_song_add(port, name, [&drums, &bass, &vocals, &other], bpm)?;
     }
 
     eprintln!("rome: album upload complete");
