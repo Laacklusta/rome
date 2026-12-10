@@ -61,7 +61,8 @@ pub fn discover_tracks(folder: &Path, default_artist: &str, default_bpm: &str) -
         let paths = std::array::from_fn(|i| directory.join(STEMS[i]));
         for path in &paths {
             if !path.is_file() {
-                bail!("track folder {} is missing required stem {}", directory.display(), path.file_name().unwrap_or_default().to_string_lossy());
+                let stem_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                bail!("track folder {} is missing required stem {}", directory.display(), stem_name);
             }
         }
         let artist = read_override(&directory, "artist.txt", default_artist)?;
