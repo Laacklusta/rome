@@ -784,10 +784,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rome-bpm-test-{stamp}"));
         std::fs::create_dir_all(&folder).unwrap();
 
-        std::fs::write(folder.join("BPM.txt"), "127.6\\n").unwrap();
+        std::fs::write(folder.join("BPM.txt"), "127.6\n").unwrap();
         assert_eq!(read_optional_bpm_file(&folder).unwrap(), Some(128));
 
-        std::fs::write(folder.join("BPM.txt"), "tempo unknown\\n").unwrap();
+        std::fs::write(folder.join("BPM.txt"), "tempo unknown\n").unwrap();
         assert_eq!(read_optional_bpm_file(&folder).unwrap(), None);
 
         std::fs::remove_file(folder.join("BPM.txt")).unwrap();
