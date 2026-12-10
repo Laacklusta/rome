@@ -700,7 +700,7 @@ fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf, bpm: Option<u16>) -
         }
     }
 
-    cmd_song_add(port, name, [&drums, &bass, &vocals, &other])
+    cmd_song_add(port, name, [&drums, &bass, &vocals, &other], bpm)
 }
 
 fn cmd_song_rm(port: Option<&str>, idx: u16) -> Result<()> {
