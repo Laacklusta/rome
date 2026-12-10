@@ -56,7 +56,7 @@ jobs:
           Write-Host 'Private STEM engine installed into ./engine'
 
       - name: Run Rust unit tests
-        run: cargo test --release --locked
+        run: cargo test --release
 
       - name: Build portable Rome desktop app
         run: cargo build --release
