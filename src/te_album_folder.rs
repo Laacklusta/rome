@@ -139,9 +139,15 @@ mod tests {
     fn rejects_missing_stem_and_bad_bpm() {
         let root = temp_root();
         fs::create_dir_all(&root).unwrap();
-        let track = root.join("Broken");
-        fs::create_dir_all(&track).unwrap();
-        fs::write(track.join("drums.wav"), b"fixture").unwrap();
+        let broken = root.join("Broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("drums.wav"), b"fixture").unwrap();
+        assert!(discover_tracks(&root, "", "80").is_err());
+        fs::remove_dir_all(&root).unwrap();
+
+        let root = temp_root();
+        fs::create_dir_all(&root).unwrap();
+        make_track(&root, "Bad BPM", Some("not-a-number"), None);
         assert!(discover_tracks(&root, "", "80").is_err());
         fs::remove_dir_all(root).unwrap();
     }
