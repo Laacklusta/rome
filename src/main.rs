@@ -3,6 +3,7 @@ mod disk;
 mod flash;
 mod proto;
 mod te_album;
+mod te_album_folder;
 mod gui;
 
 use std::path::PathBuf;
@@ -45,6 +46,27 @@ enum Cmd {
         port: Option<String>,
         #[arg(long)]
         yes: bool,
+    },
+
+    /// Pack and upload an album folder containing one subfolder per track with four stereo stems
+    TeAlbumFolder {
+        /// Serial port (auto-detected if omitted)
+        #[arg(short, long)]
+        port: Option<String>,
+        /// Album folder with track subfolders
+        folder: PathBuf,
+        /// Metadata album title (defaults to folder name)
+        #[arg(long)]
+        album_title: Option<String>,
+        /// Default artist; track-local artist.txt overrides
+        #[arg(long, default_value = "")]
+        artist: String,
+        /// Default BPM; track-local bpm.txt overrides
+        #[arg(long, default_value = "80")]
+        bpm: String,
+        /// Path to te_album_pack_stems executable (defaults beside Rome.exe)
+        #[arg(long)]
+        packer: Option<PathBuf>,
     },
 
     /// Upload a prebuilt stock-TE .tealbum image using Stemware's fast batched protocol
@@ -390,6 +412,13 @@ fn cmd_song_add(
 }
 
 fn cmd_te_album_upload(port: Option<&str>, image: &PathBuf) -> Result<()> {
+    let mut dev = open_dev(port)?;
+    dev.te_album_capabilities()
+        .context("device does not advertise Stemware stock-TE fast album protocol")?;
+    cmd_te_album_upload_connected(&mut dev, image)
+}
+
+fn cmd_te_album_upload_connected(dev: &mut proto::DeviceConn, image: &PathBuf) -> Result<()> {
     use std::fs::File;
     use std::io::Read;
 
@@ -405,9 +434,6 @@ fn cmd_te_album_upload(port: Option<&str>, image: &PathBuf) -> Result<()> {
         total_sectors as f64 * te_album::TE_SECTOR_SIZE as f64 / (1024.0 * 1024.0)
     );
 
-    let mut dev = open_dev(port)?;
-    dev.te_album_capabilities()
-        .context("device does not advertise Stemware stock-TE fast album protocol")?;
     dev.te_album_begin(total_sectors)?;
 
     const BLOCK_SIZE: usize = 512;
@@ -450,6 +476,62 @@ fn cmd_te_album_upload(port: Option<&str>, image: &PathBuf) -> Result<()> {
         metadata[17], total_blocks
     );
     Ok(())
+}
+
+fn cmd_te_album_folder(
+    port: Option<&str>,
+    folder: &PathBuf,
+    album_title: Option<&str>,
+    artist: &str,
+    bpm: &str,
+    packer_override: Option<&PathBuf>,
+) -> Result<()> {
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let tracks = te_album_folder::discover_tracks(folder, artist, bpm)?;
+    let title = album_title.map(str::to_owned).unwrap_or_else(|| {
+        folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "Album".to_owned())
+    });
+
+    let packer = if let Some(path) = packer_override {
+        path.clone()
+    } else {
+        let executable = std::env::current_exe().context("locate Rome executable")?;
+        let directory = executable.parent().context("Rome executable has no parent directory")?;
+        directory.join(if cfg!(windows) { "te_album_pack_stems.exe" } else { "te_album_pack_stems" })
+    };
+    if !packer.is_file() {
+        bail!("stock TE folder packer not found at {}; build/package te_album_pack_stems or pass --packer", packer.display());
+    }
+
+    /* Negotiate before expensive album encoding: Marisko/SP1F firmware should
+     * reject this capability command and must not be sent stock-TE data. */
+    let mut dev = open_dev(port)?;
+    dev.te_album_capabilities()
+        .context("device does not advertise Stemware stock-TE fast album protocol")?;
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .unwrap_or_default().as_nanos();
+    let image = std::env::temp_dir().join(format!("rome-stock-te-{stamp}.tealbum"));
+    let mut command = te_album_folder::build_packer_command(&packer, &image, &title, &tracks);
+    let output = command.output().with_context(|| format!("run stock TE packer {}", packer.display()))?;
+    if !output.stdout.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stdout));
+    }
+    if !output.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    }
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&image);
+        bail!("stock TE album packer failed with status {}", output.status);
+    }
+
+    let transfer = cmd_te_album_upload_connected(&mut dev, &image);
+    if let Err(cleanup) = std::fs::remove_file(&image) {
+        eprintln!("rome: warning: could not remove temporary album image {}: {cleanup}", image.display());
+    }
+    transfer
 }
 
 fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
@@ -555,6 +637,7 @@ fn main() -> Result<()> {
         Cmd::Info   { port }       => cmd_info(port.as_deref()),
         Cmd::Format { port, yes }  => cmd_format(port.as_deref(), yes),
         Cmd::TeAlbum { port, image } => cmd_te_album_upload(port.as_deref(), &image),
+        Cmd::TeAlbumFolder { port, folder, album_title, artist, bpm, packer } => cmd_te_album_folder(port.as_deref(), &folder, album_title.as_deref(), &artist, &bpm, packer.as_deref()),
         Cmd::Album { port, folder } => cmd_album_upload(port.as_deref(), &folder),
         Cmd::Song   { cmd }        => match cmd {
             SongCmd::Add { port, name, stem1, stem2, stem3, stem4 } => {
