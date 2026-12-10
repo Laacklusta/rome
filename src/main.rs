@@ -486,7 +486,6 @@ fn cmd_te_album_folder(
     bpm: &str,
     packer_override: Option<&PathBuf>,
 ) -> Result<()> {
-    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let tracks = te_album_folder::discover_tracks(folder, artist, bpm)?;
