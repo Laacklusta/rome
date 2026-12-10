@@ -132,6 +132,11 @@ mod tests {
         assert_eq!(tracks[1].title, "Track 10");
         assert_eq!(tracks[1].artist, "Album Artist");
         assert_eq!(tracks[1].bpm, "120");
+        let command = build_packer_command(Path::new("packer.exe"), Path::new("out.tealbum"), "Album", &tracks);
+        let args = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(&args[..6], &["--stems", "out.tealbum", "Album", "track 02", "Local Artist", "98"]);
+        assert_eq!(args[6], tracks[0].stems[0].to_string_lossy());
+        assert_eq!(args[13], "Track 10");
         fs::remove_dir_all(root).unwrap();
     }
 
