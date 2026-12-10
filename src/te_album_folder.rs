@@ -16,9 +16,18 @@ pub struct TrackInput {
 
 fn read_override(track: &Path, filename: &str, fallback: &str) -> Result<String> {
     let path = track.join(filename);
-    if !path.is_file() {
+    let legacy_path = if filename.eq_ignore_ascii_case("BPM.txt") {
+        Some(track.join("bpm.txt"))
+    } else {
+        None
+    };
+    let path = if path.is_file() {
+        path
+    } else if let Some(legacy) = legacy_path.filter(|p| p.is_file()) {
+        legacy
+    } else {
         return Ok(fallback.to_owned());
-    }
+    };
     let value = fs::read_to_string(&path)
         .with_context(|| format!("read track metadata {}", path.display()))?
         .trim()
@@ -66,7 +75,7 @@ pub fn discover_tracks(folder: &Path, default_artist: &str, default_bpm: &str) -
             }
         }
         let artist = read_override(&directory, "artist.txt", default_artist)?;
-        let bpm = read_override(&directory, "bpm.txt", default_bpm)?;
+        let bpm = read_override(&directory, "BPM.txt", default_bpm)?;
         let parsed_bpm = bpm.parse::<f64>()
             .with_context(|| format!("invalid BPM '{}' in track folder {}", bpm, directory.display()))?;
         if !parsed_bpm.is_finite() || parsed_bpm <= 0.0 {
