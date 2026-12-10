@@ -61,6 +61,18 @@ jobs:
       - name: Build portable Rome desktop app
         run: cargo build --release
 
+      - name: Checkout Stemware host packer
+        uses: actions/checkout@v4
+        with:
+          repository: Laacklusta/Stemware
+          path: stemware-src
+
+      - name: Build stock TE four-stem packer
+        shell: pwsh
+        run: |
+          cmake -S stemware-src -B stemware-src/build -DBUILD_TESTING=OFF -DSTEMWARE_BUILD_HOST_TOOLS=ON
+          cmake --build stemware-src/build --config Release --target te_album_pack_stems
+
       - name: Assemble portable ZIP
         shell: pwsh
         run: |
@@ -69,6 +81,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
 
           Copy-Item 'target/release/rome.exe' (Join-Path $root 'Rome.exe')
+          $packer = Join-Path $PWD 'stemware-src/build/Release/te_album_pack_stems.exe'
+          if (!(Test-Path $packer)) { throw 'Stemware te_album_pack_stems.exe was not produced' }
+          Copy-Item $packer (Join-Path $root 'te_album_pack_stems.exe')
 
           # Bundle the AI engine when the private release asset was available.
           $engineBundled = Test-Path (Join-Path $PWD 'engine/python/python.exe')
@@ -86,6 +101,11 @@ jobs:
 
           1. Extract this entire ZIP to a folder you can write to.
           2. Run Rome.exe.
+          3. For experimental stock-TE fast album transfer, use the bundled CLI packer via:
+             Rome.exe te-album-folder "Album Folder" --artist "Artist" --bpm 80 -p COM7
+             Each track subfolder must contain drums.wav, bass.wav, vocals.wav and other.wav
+             as PCM16 stereo 48 kHz. This requires compatible Stemware firmware; it does not
+             work with the current Marisko SP1F upload protocol.
 
           No installer, registry setup, or administrator permission is required
           for normal app operation. Keep Rome.exe and the data folder together.
