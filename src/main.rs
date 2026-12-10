@@ -779,6 +779,23 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn reads_decimal_bpm_txt_and_ignores_invalid_values() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("rome-bpm-test-{stamp}"));
+        std::fs::create_dir_all(&folder).unwrap();
+
+        std::fs::write(folder.join("BPM.txt"), "127.6\\n").unwrap();
+        assert_eq!(read_optional_bpm_file(&folder).unwrap(), Some(128));
+
+        std::fs::write(folder.join("BPM.txt"), "tempo unknown\\n").unwrap();
+        assert_eq!(read_optional_bpm_file(&folder).unwrap(), None);
+
+        std::fs::remove_file(folder.join("BPM.txt")).unwrap();
+        assert_eq!(read_optional_bpm_file(&folder).unwrap(), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn writes_canonical_48khz_pcm16_stereo_wave_and_pads_short_channel() {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("rome-normalized-wav-{stamp}.wav"));
