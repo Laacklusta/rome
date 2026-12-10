@@ -2,6 +2,7 @@ mod adpcm;
 mod disk;
 mod flash;
 mod proto;
+mod te_album;
 mod gui;
 
 use std::path::PathBuf;
@@ -44,6 +45,15 @@ enum Cmd {
         port: Option<String>,
         #[arg(long)]
         yes: bool,
+    },
+
+    /// Upload a prebuilt stock-TE .tealbum image using Stemware's fast batched protocol
+    TeAlbum {
+        /// Serial port (auto-detected if omitted)
+        #[arg(short, long)]
+        port: Option<String>,
+        /// Raw stock-TE album image created by te_album_pack
+        image: PathBuf,
     },
 
     /// Upload an album folder containing one subfolder per track
@@ -379,6 +389,69 @@ fn cmd_song_add(
     Ok(())
 }
 
+fn cmd_te_album_upload(port: Option<&str>, image: &PathBuf) -> Result<()> {
+    use std::fs::File;
+    use std::io::Read;
+
+    let mut file = File::open(image)
+        .with_context(|| format!("cannot open stock TE album image {}", image.display()))?;
+    let (metadata, total_sectors) = te_album::validate_image(&mut file)
+        .with_context(|| format!("validate stock TE album image {}", image.display()))?;
+    let total_blocks = (total_sectors as u64 - 1u64) * te_album::TE_BLOCKS_PER_SECTOR as u64;
+    eprintln!(
+        "rome: validated stock TE image — {} tracks, {} sectors, {:.2} MiB",
+        metadata[17],
+        total_sectors,
+        total_sectors as f64 * te_album::TE_SECTOR_SIZE as f64 / (1024.0 * 1024.0)
+    );
+
+    let mut dev = open_dev(port)?;
+    dev.te_album_capabilities()
+        .context("device does not advertise Stemware stock-TE fast album protocol")?;
+    dev.te_album_begin(total_sectors)?;
+
+    const BLOCK_SIZE: usize = 512;
+    let pb = progress_bar(total_blocks);
+    let mut sent_blocks = 0u64;
+    while sent_blocks < total_blocks {
+        let count = (total_blocks - sent_blocks)
+            .min(te_album::TE_UPLOAD_BATCH_BLOCKS as u64) as usize;
+        let byte_count = count * BLOCK_SIZE;
+        let mut data = vec![0u8; byte_count];
+        if let Err(e) = file.read_exact(&mut data) {
+            pb.finish_and_clear();
+            let _ = dev.te_album_abort();
+            return Err(e).with_context(|| format!("read album image at block {sent_blocks}"));
+        }
+
+        let crc = te_album::crc32(&data);
+        if let Err(e) = dev.te_album_batch(count as u16, crc, &data) {
+            pb.finish_and_clear();
+            if dev.te_album_abort().is_err() {
+                eprintln!("rome: abort command could not be acknowledged; reconnect before retrying");
+            }
+            eprintln!(
+                "rome: FAILED after {sent_blocks} blocks; rejected batch begins at block {sent_blocks}"
+            );
+            return Err(e).context("stock TE album batch acknowledgement failed");
+        }
+
+        sent_blocks += count as u64;
+        pb.inc(byte_count as u64);
+    }
+    pb.finish_and_clear();
+
+    if let Err(e) = dev.te_album_commit(&metadata) {
+        let _ = dev.te_album_abort();
+        return Err(e).context("stock TE album metadata-last commit failed");
+    }
+    eprintln!(
+        "rome: stock TE album transfer complete — {} tracks, {} data blocks",
+        metadata[17], total_blocks
+    );
+    Ok(())
+}
+
 fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
     if !folder.is_dir() {
         bail!("album path is not a directory: {}", folder.display());
@@ -481,6 +554,7 @@ fn main() -> Result<()> {
         }
         Cmd::Info   { port }       => cmd_info(port.as_deref()),
         Cmd::Format { port, yes }  => cmd_format(port.as_deref(), yes),
+        Cmd::TeAlbum { port, image } => cmd_te_album_upload(port.as_deref(), &image),
         Cmd::Album { port, folder } => cmd_album_upload(port.as_deref(), &folder),
         Cmd::Song   { cmd }        => match cmd {
             SongCmd::Add { port, name, stem1, stem2, stem3, stem4 } => {
