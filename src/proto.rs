@@ -261,11 +261,16 @@ impl DeviceConn {
     /// Begin uploading a song. `audio_blocks` = audio block count (recorded in
     /// the catalog); `lvl_blocks` = baked VU-level blocks that follow the audio
     /// in the upload stream. Returns catalog index.
-    pub fn song_begin(&mut self, name: &[u8; 24], audio_blocks: u32, lvl_blocks: u32) -> Result<u16> {
-        let mut payload = [0u8; 32];
-        payload[0..24].copy_from_slice(name);
-        payload[24..28].copy_from_slice(&audio_blocks.to_le_bytes());
-        payload[28..32].copy_from_slice(&lvl_blocks.to_le_bytes());
+    pub fn song_begin(&mut self, name: &[u8; 24], audio_blocks: u32, lvl_blocks: u32, bpm: Option<u16>) -> Result<u16> {
+        // The optional trailing BPM preserves compatibility with firmware
+        // that only consumes the original 28/32-byte SONG_BEGIN payload.
+        let mut payload = Vec::with_capacity(if bpm.is_some() { 34 } else { 32 });
+        payload.extend_from_slice(name);
+        payload.extend_from_slice(&audio_blocks.to_le_bytes());
+        payload.extend_from_slice(&lvl_blocks.to_le_bytes());
+        if let Some(value) = bpm {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
         let resp = self.cmd(CMD_SONG_BEGIN, &payload)?;
         if resp.len() < 2 {
             bail!("song_begin: short response");
