@@ -118,7 +118,7 @@ jobs:
              This experimental path requires the optional te_album_pack_stems.exe helper
              to be bundled or supplied with --packer. For normal album uploads, use:
              Rome.exe album "Album Folder"
-             Each track subfolder contains the four stem files; per-track bpm.txt is optional.
+             Each track subfolder contains the four stem files; per-track BPM.txt is optional and is read during upload.
 
           No installer, registry setup, or administrator permission is required
           for normal app operation. Keep Rome.exe and the data folder together.
