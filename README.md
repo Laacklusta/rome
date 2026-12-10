@@ -19,16 +19,18 @@ flashes firmware over the bootloader and manages stems (songs) on the device's s
 rome flash -p /dev/ttyACM0 build/sp1_firmware.bin
 
 # add a song (4 stems → 8ch ADPCM)
-rome song add "my song" drums.flac vocals.flac bass.flac other.flac
+rome song add "my song" drums.flac vocals.flac bass.flac other.flac --bpm 120
 
 # add a song from a folder named after the song
-rome song add-folder "My Song"
+rome song add-folder "My Song" --bpm 120
 # My Song/{drums.wav,bass.wav,vocals.wav,other.wav}
 
 # upload album directory (track folders sorted alphabetically)
 rome album "Album Folder"
-# Album Folder/Track 01/{drums.wav,bass.wav,vocals.wav,other.wav}
-# Album Folder/Track 02/{drums.wav,bass.wav,vocals.wav,other.wav}
+# Album Folder/Track 01/{drums.wav,bass.wav,vocals.wav,other.wav,bpm.txt}
+# Album Folder/Track 02/{drums.wav,bass.wav,vocals.wav,other.wav,bpm.txt}
+# Each optional bpm.txt contains one integer tempo (20–300); absent means unknown.
+# BPM is sent as optional upload metadata for firmware that supports it.
 
 # experimental stock TE image path (requires compatible Stemware firmware)
 # One-step pack + fast upload from an album folder (the Windows portable ZIP bundles the packer):
