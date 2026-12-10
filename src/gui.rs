@@ -231,7 +231,7 @@ if drums_path is not None:
     try:
         bpm = estimate_bpm(drums_path)
         if bpm is not None:
-            (Path(sys.argv[3]) / "BPM.txt").write_text(f"{bpm:.1f}\\n", encoding="utf-8")
+            (Path(sys.argv[3]) / "BPM.txt").write_text(f"{bpm:.1f}\n", encoding="utf-8")
     except Exception as exc:
         print(json.dumps({"event":"bpm_warning","message":str(exc)}), flush=True)
 print(json.dumps({"event":"result","stems":result["stems"],"model":result["model"],"device":result["device"],"seconds":result["seconds"],"bpm":bpm}), flush=True)
