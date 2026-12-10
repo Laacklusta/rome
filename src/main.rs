@@ -628,18 +628,25 @@ fn cmd_te_album_folder(
     transfer
 }
 
-fn read_optional_bpm_file(folder: &PathBuf) -> Result<Option<u16>> {
-    let path = folder.join("bpm.txt");
+fn read_optional_bpm_file(folder: &Path) -> Result<Option<u16>> {
+    // Prefer the documented uppercase filename; accept the earlier lowercase
+    // spelling too so existing libraries remain uploadable on every platform.
+    let upper = folder.join("BPM.txt");
+    let lower = folder.join("bpm.txt");
+    let path = if upper.is_file() { upper } else { lower };
     if !path.is_file() {
         return Ok(None);
     }
     let raw = std::fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
-    let value: u16 = raw.trim().parse()
-        .with_context(|| format!("{} must contain one integer BPM value", path.display()))?;
-    if !(20..=300).contains(&value) {
-        bail!("{}: BPM must be between 20 and 300", path.display());
-    }
+    let parsed = raw.trim().parse::<f64>();
+    let value = match parsed {
+        Ok(value) if value.is_finite() && (20.0..=300.0).contains(&value) => value.round() as u16,
+        _ => {
+            eprintln!("rome: warning: ignoring invalid BPM in {} (expected 20–300); song will upload without BPM", path.display());
+            return Ok(None);
+        }
+    };
     Ok(Some(value))
 }
 
@@ -695,7 +702,7 @@ fn cmd_album_upload(port: Option<&str>, folder: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf, bpm: Option<u16>) -> Result<()> {
+fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf, bpm_override: Option<u16>) -> Result<()> {
     if !folder.is_dir() {
         bail!("song folder is not a directory: {}", folder.display());
     }
@@ -717,6 +724,8 @@ fn cmd_song_add_folder(port: Option<&str>, folder: &PathBuf, bpm: Option<u16>) -
         }
     }
 
+    let bpm = match bpm_override { Some(value) => Some(value), None => read_optional_bpm_file(folder)? };
+    eprintln!("rome: song {} (BPM {})", name, bpm.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()));
     cmd_song_add(port, name, [&drums, &bass, &vocals, &other], bpm)
 }
 
