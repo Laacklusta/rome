@@ -33,7 +33,7 @@ rome album "Album Folder"
 # experimental stock TE image path (requires compatible Stemware firmware)
 # One-step pack + fast upload from an album folder (the Windows portable ZIP bundles the packer):
 rome te-album-folder -p COM7 "Album Folder" --artist "Artist" --bpm 80
-# Track-local artist.txt and bpm.txt override defaults; source WAVs must be PCM16 stereo 48 kHz.
+# Track-local artist.txt and bpm.txt override defaults; Rome decodes/resamples supported source stems to 48 kHz PCM16 before packing.
 # For an already-built image, the lower-level command remains available:
 # Upload the prebuilt image over Stemware's fast USB protocol:
 rome te-album -p COM7 album.tealbum
