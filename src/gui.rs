@@ -173,8 +173,68 @@ sys.path.insert(0, str(root / "python" / "Lib" / "site-packages"))
 from stem_engine.split import split
 def progress(f):
     print(json.dumps({"event":"progress","fraction":f}), flush=True)
+
+def estimate_bpm(drums_path):
+    import numpy as np
+    import subprocess
+    ffmpeg = root / "bin" / "ffmpeg.exe"
+    if not ffmpeg.is_file():
+        raise RuntimeError("bundled ffmpeg.exe is missing; cannot analyze Demucs drums")
+    decoded = subprocess.run(
+        [str(ffmpeg), "-v", "error", "-i", str(drums_path), "-ac", "1",
+         "-ar", "22050", "-f", "f32le", "pipe:1"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    audio = np.frombuffer(decoded.stdout, dtype="<f4")
+    sample_rate, frame_size, hop = 22050, 2048, 512
+    if audio.size < sample_rate * 8:
+        return None
+    window = np.hanning(frame_size).astype(np.float32)
+    frame_count = 1 + (audio.size - frame_size) // hop
+    flux = np.zeros(frame_count, dtype=np.float64)
+    previous = None
+    for index in range(frame_count):
+        start = index * hop
+        frame = audio[start:start + frame_size] * window
+        spectrum = np.abs(np.fft.rfft(frame))
+        if previous is not None:
+            flux[index] = np.maximum(spectrum - previous, 0).sum()
+        previous = spectrum
+    if not np.any(flux):
+        return None
+    flux -= flux.mean()
+    fft_size = 1 << (2 * frame_count - 1).bit_length()
+    transformed = np.fft.rfft(flux, n=fft_size)
+    correlation = np.fft.irfft(transformed * np.conjugate(transformed), n=fft_size)[:frame_count]
+    if correlation[0] <= 0:
+        return None
+    correlation /= correlation[0]
+    best = None
+    for bpm_x10 in range(600, 2001):
+        bpm = bpm_x10 / 10.0
+        lag = int(round(sample_rate * 60.0 / (hop * bpm)))
+        if lag < 1 or lag >= frame_count:
+            continue
+        score = correlation[lag]
+        if lag * 2 < frame_count: score += 0.35 * correlation[lag * 2]
+        if lag * 3 < frame_count: score += 0.15 * correlation[lag * 3]
+        if best is None or score > best[0]:
+            best = (score, bpm)
+    return None if best is None else best[1]
+
 result = split(sys.argv[2], sys.argv[3], splitter="fast", device="auto", on_progress=progress)
-print(json.dumps({"event":"result","stems":result["stems"],"model":result["model"],"device":result["device"],"seconds":result["seconds"]}), flush=True)
+# Tempo is measured from the isolated drum stem, not inferred from audio tags.
+drums_candidates = [Path(sys.argv[3]) / "drums.wav"]
+drums_candidates += list(Path(sys.argv[3]).rglob("drums.wav"))
+drums_path = next((p for p in drums_candidates if p.is_file()), None)
+bpm = None
+if drums_path is not None:
+    try:
+        bpm = estimate_bpm(drums_path)
+        if bpm is not None:
+            (Path(sys.argv[3]) / "BPM.txt").write_text(f"{bpm:.1f}\\n", encoding="utf-8")
+    except Exception as exc:
+        print(json.dumps({"event":"bpm_warning","message":str(exc)}), flush=True)
+print(json.dumps({"event":"result","stems":result["stems"],"model":result["model"],"device":result["device"],"seconds":result["seconds"],"bpm":bpm}), flush=True)
 "#;
             let result = Command::new(&python)
                 .arg("-c").arg(script)
@@ -452,7 +512,7 @@ impl eframe::App for RomeApp {
                         self.split_output = self.library_path.clone();
                         let engine_ok = PathBuf::from(&self.engine_path).join("python/python.exe").is_file();
                         ui.colored_label(if engine_ok { egui::Color32::from_rgb(42, 145, 86) } else { RED }, if engine_ok { "AI engine ready" } else { "AI engine not found — check Settings" });
-                        ui.label("Splits locally into drums.wav, bass.wav, vocals.wav and other.wav.");
+                        ui.label("Splits locally into four stems, detects tempo from drums, and writes BPM.txt.");
                         if Self::button(ui, "ADD SONG").clicked() { self.split_output = self.library_path.clone(); self.run_splitter(); }
                         } else if self.add_mode == 1 {
                             Self::field(ui, "Track folder", &mut self.song_folder);
@@ -515,6 +575,9 @@ impl eframe::App for RomeApp {
                                     Self::frame(ui, |ui| {
                                         ui.label(egui::RichText::new(&folder).strong().size(15.0).color(INK));
                                         let dir = root.join(&folder);
+                                        let bpm_path = if dir.join("BPM.txt").is_file() { dir.join("BPM.txt") } else { dir.join("bpm.txt") };
+                                        let bpm_label = std::fs::read_to_string(&bpm_path).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).unwrap_or_else(|| "not detected".into());
+                                        ui.label(egui::RichText::new(format!("BPM: {bpm_label}")).color(GREY).size(12.0));
                                         for stem in ["drums.wav", "bass.wav", "vocals.wav", "other.wav"] {
                                             let exists = dir.join(stem).is_file();
                                             ui.horizontal(|ui| {
