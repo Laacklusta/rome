@@ -78,7 +78,7 @@ MIT
 ## AI stem splitter (Windows portable build)
 
 Rome's AI SPLIT tab uses the bundled Python engine at `engine/` and writes
-four stems: drums, bass, vocals, and other. The Windows Actions workflow can
+four stems: drums, bass, vocals, and other. After splitting, Rome analyzes the isolated drums stem and writes a per-track `BPM.txt` when a tempo can be detected. The Windows Actions workflow can
 retrieve the engine from the private `Laacklusta/stem-engine` repository.
 
 To enable it:
